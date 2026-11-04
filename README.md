@@ -1,14 +1,27 @@
-# Debridge
+<h3 align="center">Debridge</h3>
+<p align="center">
+    Debridge is a web app that sends magnet links, .torrent files and hoster links to AllDebrid,
+    waits until they are ready, and hands the direct download links to aria2.
+</p>
 
-A small web app that sends magnet links, `.torrent` files and hoster URLs to [AllDebrid](https://alldebrid.com), waits until they are ready, and hands the direct links to [aria2](https://aria2.github.io).
+<div align="center">
 
-- Already cached at AllDebrid? Straight to aria2.
+![CI](https://github.com/baptistecdr/debridge/actions/workflows/ci.yml/badge.svg)
+
+</div>
+
+On Verre it runs as a Docker container deployed by Terraform from
+[verre-dockers](https://github.com/baptistecdr/verre-dockers), at `debridge.ver.re`, behind
+Cloudflare Access. It replaces
+[verre-torrent2alldebrid2aria2](https://github.com/baptistecdr/verre-torrent2alldebrid2aria2).
+
+- Already cached at [AllDebrid](https://alldebrid.com)? Straight to [aria2](https://aria2.github.io).
 - Not ready yet? Stored in the database and polled until it is.
 - Errors are retried with backoff; after a few failures the item stays in the list, parked, until you relaunch it (one by one, or all at once).
 - If AllDebrid or aria2 is down (or the API key is wrong), everything pauses instead: no item loses a retry, and the UI shows why.
 - Old finished and failed items are cleaned up automatically.
 
-Built on the [open-alldebrid](https://github.com/pierre-emmanuelJ/open-alldebrid) Go SDK. Successor to `alldebrid2aria2`.
+Built on the [open-alldebrid](https://github.com/pierre-emmanuelJ/open-alldebrid) Go SDK.
 
 **Stack:** Go API + SQLite, Svelte UI embedded in the Go binary (one container), login by Cloudflare Access.
 
