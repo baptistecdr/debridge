@@ -1,0 +1,58 @@
+version: "2"
+
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - contextcheck
+    - copyloopvar
+    - durationcheck
+    - errchkjson
+    - errname
+    - errorlint
+    - exhaustive
+    - forcetypeassert
+    - gocritic
+    - gosec
+    - intrange
+    - makezero
+    - misspell
+    - modernize
+    - musttag
+    - nakedret
+    - nilerr
+    - noctx
+    - nolintlint
+    - revive
+    - rowserrcheck
+    - sqlclosecheck
+    - unparam
+    - usestdlibvars
+  settings:
+    errcheck:
+      exclude-functions:
+        # Closing a read-only resource or rolling back after a commit: the
+        # error carries nothing actionable.
+        - (*database/sql.Rows).Close
+        - (*database/sql.Tx).Rollback
+        - (io.Closer).Close
+    gocritic:
+      enabled-tags: [diagnostic, performance, style]
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    revive:
+      rules:
+        - name: exported
+          disabled: true
+        - name: package-comments
+          disabled: true
+  exclusions:
+    rules:
+      # Tests may ignore errors of setup calls and use context.Background.
+      - path: _test\.go
+        linters: [errcheck, errchkjson, noctx, contextcheck, gocritic, unparam, forcetypeassert, gosec]
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

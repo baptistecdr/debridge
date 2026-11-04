@@ -1,0 +1,38 @@
+services:
+  debridge:
+    build: .
+    restart: unless-stopped
+    # No published port: reach it through the Cloudflare tunnel below.
+    environment:
+      DEBRIDGE_ALLDEBRID_API_KEY: ${ALLDEBRID_API_KEY:?set ALLDEBRID_API_KEY in .env}
+      DEBRIDGE_CF_TEAM_DOMAIN: ${CF_TEAM_DOMAIN:?e.g. myteam.cloudflareaccess.com}
+      DEBRIDGE_CF_AUD: ${CF_AUD:?Application Audience tag of the Access app}
+      DEBRIDGE_ARIA2_URL: http://aria2:6800/jsonrpc
+      DEBRIDGE_ARIA2_SECRET: ${ARIA2_RPC_SECRET:?set ARIA2_RPC_SECRET in .env}
+      DEBRIDGE_ARIA2_DIR: /downloads # path as aria2 sees it
+    volumes:
+      - debridge-data:/data
+    depends_on:
+      - aria2
+
+  aria2:
+    image: p3terx/aria2-pro:202209060423@sha256:086d1a37c586edb07ec0fb956bf9edd89d1d38d138ad5309ff96d510c8c9a011
+    restart: unless-stopped
+    environment:
+      RPC_SECRET: ${ARIA2_RPC_SECRET}
+    volumes:
+      - ./downloads:/downloads
+
+  # Publishes debridge through Cloudflare. Create the tunnel and the Access
+  # application in the Cloudflare dashboard (see README), then set the token.
+  cloudflared:
+    image: cloudflare/cloudflared:2026.10.7@sha256:4955524aeaa379e154023d5a027c250f7b35041a2e7e950cf13f144bc9b9c5ba
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?set CLOUDFLARE_TUNNEL_TOKEN in .env}
+    depends_on:
+      - debridge
+
+volumes:
+  debridge-data:

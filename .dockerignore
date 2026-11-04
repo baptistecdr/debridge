@@ -1,0 +1,6 @@
+**/node_modules
+web/dist
+api/internal/web/dist/*
+!api/internal/web/dist/.gitkeep
+**/*.db*
+.git

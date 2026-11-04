@@ -1,0 +1,240 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/baptistecdr/debridge/internal/auth"
+	"github.com/baptistecdr/debridge/internal/engine"
+	"github.com/baptistecdr/debridge/internal/store"
+)
+
+type fakeEngine struct {
+	wakes  int
+	status engine.Status
+}
+
+func (f *fakeEngine) Wake()                 { f.wakes++ }
+func (f *fakeEngine) Status() engine.Status { return f.status }
+
+type deny struct{}
+
+func (deny) Authenticate(*http.Request) (auth.User, error) { return auth.User{}, errors.New("no") }
+
+const hash = "0123456789abcdef0123456789abcdef01234567"
+
+var csrfHdr = map[string]string{"X-Requested-With": "debridge"}
+
+func setup(t *testing.T, a auth.Authenticator) (http.Handler, *store.Store, *fakeEngine) {
+	t.Helper()
+	s, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	eng := &fakeEngine{}
+	static := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ui") })
+	h := New(s, eng, a, Info{MaxRetries: 5, RetentionDays: 7, PollSeconds: 30}, static, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	return h, s, eng
+}
+
+func do(t *testing.T, h http.Handler, method, path string, body io.Reader, headers map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	if body == nil {
+		body = http.NoBody
+	}
+	r := httptest.NewRequestWithContext(t.Context(), method, path, body)
+	for k, v := range headers {
+		r.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	return rec
+}
+
+func TestAuthAndCSRF(t *testing.T) {
+	h, _, _ := setup(t, deny{})
+	for _, p := range []string{"/api/me", "/api/items", "/api/status"} {
+		if rec := do(t, h, "GET", p, nil, nil); rec.Code != 401 {
+			t.Errorf("GET %s without auth = %d, want 401", p, rec.Code)
+		}
+	}
+	if rec := do(t, h, "GET", "/healthz", nil, nil); rec.Code != 200 {
+		t.Errorf("healthz = %d", rec.Code)
+	}
+	if rec := do(t, h, "GET", "/", nil, nil); rec.Body.String() != "ui" {
+		t.Error("static UI should be served")
+	}
+
+	h, _, _ = setup(t, auth.None{})
+	for _, p := range []string{"/api/items/1", "/api/items/retry-failed"} {
+		method := "POST"
+		if p == "/api/items/1" {
+			method = "DELETE"
+		}
+		if rec := do(t, h, method, p, nil, nil); rec.Code != 403 {
+			t.Errorf("%s %s without CSRF header = %d, want 403", method, p, rec.Code)
+		}
+	}
+	if rec := do(t, h, "DELETE", "/api/items/1", nil, csrfHdr); rec.Code != 404 {
+		t.Errorf("DELETE unknown = %d, want 404", rec.Code)
+	}
+}
+
+func TestSecurityHeaders(t *testing.T) {
+	h, _, _ := setup(t, auth.None{})
+	for _, p := range []string{"/", "/api/items", "/healthz"} {
+		rec := do(t, h, "GET", p, nil, nil)
+		csp := rec.Header().Get("Content-Security-Policy")
+		if !strings.Contains(csp, "frame-ancestors 'none'") || !strings.Contains(csp, "default-src 'self'") {
+			t.Errorf("%s: CSP = %q", p, csp)
+		}
+		for k, want := range map[string]string{"X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"} {
+			if got := rec.Header().Get(k); got != want {
+				t.Errorf("%s: %s = %q, want %q", p, k, got, want)
+			}
+		}
+	}
+	if cc := do(t, h, "GET", "/api/items", nil, nil).Header().Get("Cache-Control"); cc != "no-store" {
+		t.Errorf("API Cache-Control = %q", cc)
+	}
+}
+
+func upload(t *testing.T, h http.Handler, links string, files map[string]string) (*httptest.ResponseRecorder, []Result) {
+	t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	_ = mw.WriteField("links", links)
+	for name, content := range files {
+		fw, _ := mw.CreateFormFile("files", name)
+		_, _ = io.WriteString(fw, content)
+	}
+	_ = mw.Close()
+	headers := map[string]string{"Content-Type": mw.FormDataContentType(), "X-Requested-With": "debridge"}
+	rec := do(t, h, "POST", "/api/items", &buf, headers)
+	var out struct {
+		Results []Result `json:"results"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	return rec, out.Results
+}
+
+func id(n int64) string { return strconv.FormatInt(n, 10) }
+
+func TestAddListRetryDelete(t *testing.T) {
+	h, s, eng := setup(t, auth.None{})
+
+	rec, res := upload(t, h,
+		"magnet:?xt=urn:btih:"+hash+"&dn=Show\nhttps://host.example/f.zip\nnonsense",
+		map[string]string{"a.torrent": "d4:infod4:name1:aee", "bad.torrent": "nope"})
+	if rec.Code != 200 {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	count := map[string]int{}
+	for _, r := range res {
+		count[r.Status]++
+	}
+	if count["queued"] != 3 || count["rejected"] != 2 || len(res) != 5 {
+		t.Fatalf("results = %+v", res)
+	}
+	if eng.wakes != 1 {
+		t.Errorf("engine woken %d times, want 1", eng.wakes)
+	}
+
+	_, res = upload(t, h, "magnet:?xt=urn:btih:"+strings.ToUpper(hash), nil)
+	if len(res) != 1 || res[0].Status != "duplicate" {
+		t.Fatalf("duplicate not detected: %+v", res)
+	}
+
+	rec = do(t, h, "GET", "/api/items", nil, nil)
+	var items []store.Item
+	_ = json.Unmarshal(rec.Body.Bytes(), &items)
+	if len(items) != 3 {
+		t.Fatalf("listed %d items, want 3: %s", len(items), rec.Body)
+	}
+	if strings.Contains(rec.Body.String(), "d4:infod4") {
+		t.Error("torrent contents must never be sent to the UI")
+	}
+
+	first := items[0].ID
+	if rec := do(t, h, "POST", "/api/items/"+id(first)+"/retry", nil, csrfHdr); rec.Code != 409 {
+		t.Errorf("retry on a pending item = %d, want 409", rec.Code)
+	}
+	it, _ := s.Get(t.Context(), first)
+	it.State, it.Attempts, it.LastError = store.StateFailed, 5, "boom"
+	_ = s.Save(t.Context(), &it, 1)
+	before := eng.wakes
+	if rec := do(t, h, "POST", "/api/items/"+id(first)+"/retry", nil, csrfHdr); rec.Code != 204 {
+		t.Errorf("retry on a failed item = %d, want 204", rec.Code)
+	}
+	if got, _ := s.Get(t.Context(), first); got.State != store.StatePending || got.Attempts != 0 {
+		t.Errorf("after retry: %+v", got)
+	}
+	if eng.wakes != before+1 {
+		t.Error("retry should wake the engine")
+	}
+
+	if rec := do(t, h, "DELETE", "/api/items/"+id(first), nil, csrfHdr); rec.Code != 204 {
+		t.Errorf("delete = %d", rec.Code)
+	}
+	if rec := do(t, h, "POST", "/api/items/999/retry", nil, csrfHdr); rec.Code != 404 {
+		t.Errorf("retry unknown = %d", rec.Code)
+	}
+}
+
+func TestRetryFailed(t *testing.T) {
+	h, s, eng := setup(t, auth.None{})
+	for _, k := range []string{"a", "b"} {
+		it := store.Item{Kind: "link", Source: k, Key: k}
+		_ = s.Create(context.Background(), &it, 0)
+		it.State, it.FinishedAt = store.StateFailed, 1
+		_ = s.Save(context.Background(), &it, 1)
+	}
+	rec := do(t, h, "POST", "/api/items/retry-failed", nil, csrfHdr)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"relaunched":2`) || eng.wakes != 1 {
+		t.Fatalf("retry-failed = %d %s (wakes %d)", rec.Code, rec.Body, eng.wakes)
+	}
+}
+
+func TestStatus(t *testing.T) {
+	h, _, eng := setup(t, auth.None{})
+	if body := do(t, h, "GET", "/api/status", nil, nil).Body.String(); strings.TrimSpace(body) != "{}" {
+		t.Errorf("healthy status = %s", body)
+	}
+	eng.status = engine.Status{Outage: "aria2 unavailable", PausedUntil: time.Unix(100, 0).UTC()}
+	if body := do(t, h, "GET", "/api/status", nil, nil).Body.String(); !strings.Contains(body, "aria2 unavailable") || !strings.Contains(body, "pausedUntil") {
+		t.Errorf("outage status = %s", body)
+	}
+}
+
+func TestAddLimits(t *testing.T) {
+	h, _, _ := setup(t, auth.None{})
+	if rec, _ := upload(t, h, "  ", nil); rec.Code != 400 {
+		t.Errorf("empty submission = %d, want 400", rec.Code)
+	}
+	many := strings.Repeat("https://h.example/x ", maxEntries+1)
+	if rec, _ := upload(t, h, many, nil); rec.Code != 400 || !strings.Contains(rec.Body.String(), "too many") {
+		t.Errorf("too many entries = %d %s", rec.Code, rec.Body)
+	}
+	huge := strings.Repeat("a", maxLinksText+1)
+	if rec, _ := upload(t, h, huge, nil); rec.Code != 400 || !strings.Contains(rec.Body.String(), "too large") {
+		t.Errorf("huge links text = %d %s", rec.Code, rec.Body)
+	}
+	rec := do(t, h, "POST", "/api/items", strings.NewReader(`{"links":"magnet:?xt=urn:btih:`+hash+`"}`),
+		map[string]string{"Content-Type": "application/json", "X-Requested-With": "debridge"})
+	if rec.Code != 200 {
+		t.Errorf("JSON submission = %d: %s", rec.Code, rec.Body)
+	}
+}
