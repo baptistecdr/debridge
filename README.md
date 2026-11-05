@@ -94,29 +94,19 @@ GitHub Actions are pinned to explicit versions and container images to a version
 
 ## Releases
 
-The version lives in `web/package.json`; never push a tag by hand.
+Run the [Release](.github/workflows/release.yml) workflow on `main` (Actions → Release → Run
+workflow) and choose `patch`, `minor` or `major`:
 
-1. Run the [Release](.github/workflows/release.yml) workflow (Actions → Release → Run workflow)
-   and choose `patch`, `minor` or `major`. It bumps the version in `web/package.json` and
-   `web/package-lock.json` (`npm version`) and opens a **Release vX.Y.Z** pull request. The
-   commit is signed by GitHub.
+```bash
+gh workflow run release.yml -f release_type=patch
+```
 
-   ```bash
-   gh workflow run release.yml -f release_type=patch
-   ```
+It bumps the version in `web/package.json` and `web/package-lock.json` (`npm version`), publishes
+`ghcr.io/baptistecdr/debridge:X.Y.Z` (and `:X.Y`, a private package), pushes the
+**Release vX.Y.Z** commit and its tag to `main`, and creates the GitHub release. The release notes
+give the image reference to deploy, version and digest (`ghcr.io/baptistecdr/debridge:X.Y.Z@sha256:…`).
 
-2. Merge it once CI passes. CI's `release` job then sees a version without a tag on `main`:
-   - it publishes `ghcr.io/baptistecdr/debridge:X.Y.Z` (and `:X.Y`), a private package;
-   - it creates the tag `vX.Y.Z` and the GitHub release, with notes generated from the merged
-     pull requests and the image reference to deploy, version and digest
-     (`ghcr.io/baptistecdr/debridge:X.Y.Z@sha256:…`).
-
-The tag is only created once the image is pushed. A release that failed halfway is retried by the
-next push to `main`. The running version is shown at the bottom of the page and in `/api/me`.
-
-The Release workflow needs a `RELEASE_TOKEN` secret: a fine-grained token for this repository
-only, with *Contents* and *Pull requests* read and write. A pull request opened with the built-in
-token would not run CI, and could not be merged.
+The running version is shown at the bottom of the page and in `/api/me`.
 
 To embed a UI build in a local `go build`, copy `web/dist/*` into `api/internal/web/dist/` (the Dockerfile does this for you).
 

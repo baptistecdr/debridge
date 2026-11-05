@@ -1,15 +1,11 @@
 name: Release
 
-# Opens a "Release vX.Y.Z" pull request that bumps the version in web/package.json and
-# web/package-lock.json. Merging it publishes the release: CI (ci.yml, release job) sees a version on
-# main without a tag, pushes the image, then creates the tag and the GitHub release.
+# Bumps the version in web/package.json and web/package-lock.json, publishes the image
+# ghcr.io/baptistecdr/debridge:X.Y.Z (and :X.Y, private package), then pushes the "Release vX.Y.Z"
+# commit and its tag to main and creates the GitHub release.
 #
-# main only accepts signed commits, through pull requests, after CI. So the version commit is made
-# through GitHub's API (GitHub signs it) on a release/vX.Y.Z branch, and the pull request is opened
-# with RELEASE_TOKEN: one opened with the built-in GITHUB_TOKEN would not run CI.
-#
-# RELEASE_TOKEN: fine-grained token for this repository only, with Contents and Pull requests
-# read and write.
+# The image is pushed first: if the build fails, nothing is committed and the run can simply be
+# started again.
 on:
   workflow_dispatch:
     inputs:
@@ -23,90 +19,64 @@ on:
           - minor
           - major
 
-permissions:
-  contents: read
-
 concurrency:
   group: release
 
 jobs:
-  release-pr:
-    name: Open the release ${{ inputs.release_type }} pull request
+  release:
+    name: Release ${{ inputs.release_type }}
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    env:
-      GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
-      RELEASE_TYPE: ${{ inputs.release_type }}
+    permissions:
+      contents: write # commit, tag and release
+      packages: write # ghcr.io
     steps:
       - uses: actions/checkout@v7.0.1
-        with:
-          fetch-depth: 0 # tags, for the "since vX.Y.Z" of the pull request
       - uses: actions/setup-node@v7.1.0
         with:
           node-version-file: web/.nvmrc
 
-      - name: Check the current version is released
-        # git ls-remote --exit-code: 0 found, 2 not found, anything else an error.
-        run: |
-          current=$(jq -r .version web/package.json)
-          rc=0
-          git ls-remote --exit-code --tags origin "refs/tags/v${current}" >/dev/null || rc=$?
-          case "$rc" in
-            0) ;;
-            2) echo "::error::v${current} is not released yet. CI releases it on main; check the last run of CI instead of skipping it."; exit 1 ;;
-            *) echo "::error::Could not list the tags (git ls-remote exited with ${rc})."; exit 1 ;;
-          esac
-
-      - name: Bump the version
-        id: bump
+      - name: Set the ${{ inputs.release_type }} version
+        id: version
         working-directory: web
-        # Updates package.json and package-lock.json; no git commit or tag (made below).
+        env:
+          RELEASE_TYPE: ${{ inputs.release_type }}
         run: |
           version=$(npm version --no-git-tag-version "$RELEASE_TYPE")
           version=${version#v}
-          rc=0
-          git ls-remote --exit-code origin "refs/tags/v${version}" "refs/heads/release/v${version}" >/dev/null || rc=$?
-          case "$rc" in
-            2) ;;
-            0) echo "::error::v${version} already has a tag or a release branch."; exit 1 ;;
-            *) echo "::error::Could not list the refs (git ls-remote exited with ${rc})."; exit 1 ;;
-          esac
           echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "minor=${version%.*}" >> "$GITHUB_OUTPUT" # X.Y
 
-      - name: Commit on release/v${{ steps.bump.outputs.version }} (signed by GitHub)
+      - uses: docker/setup-buildx-action@v4.4.1
+      - uses: docker/login-action@v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: build
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64 # Verre
+          push: true
+          build-args: VERSION=${{ steps.version.outputs.version }}
+          tags: |
+            ghcr.io/${{ github.repository }}:${{ steps.version.outputs.version }}
+            ghcr.io/${{ github.repository }}:${{ steps.version.outputs.minor }}
+
+      - name: Commit, tag and create the release
         env:
-          VERSION: ${{ steps.bump.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          DIGEST: ${{ steps.build.outputs.digest }}
         run: |
-          branch="release/v${VERSION}"
-          base=$(git rev-parse HEAD)
-          gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/heads/${branch}" -f sha="$base" >/dev/null
-          base64 -w0 web/package.json > "$RUNNER_TEMP/package.json.b64"
-          base64 -w0 web/package-lock.json > "$RUNNER_TEMP/package-lock.json.b64"
-          jq -n \
-            --arg repo "$GITHUB_REPOSITORY" --arg branch "$branch" --arg head "$base" \
-            --arg headline "Release v${VERSION}" \
-            --rawfile pkg "$RUNNER_TEMP/package.json.b64" --rawfile lock "$RUNNER_TEMP/package-lock.json.b64" \
-            '{
-              query: "mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { url } } }",
-              variables: {input: {
-                branch: {repositoryNameWithOwner: $repo, branchName: $branch},
-                expectedHeadOid: $head,
-                message: {headline: $headline},
-                fileChanges: {additions: [
-                  {path: "web/package.json", contents: $pkg},
-                  {path: "web/package-lock.json", contents: $lock}
-                ]}
-              }}
-            }' | gh api graphql --input - --jq '.data.createCommitOnBranch.commit.url'
-
-      - name: Open the pull request
-        env:
-          VERSION: ${{ steps.bump.outputs.version }}
-        run: |
-          last=$(git describe --tags --abbrev=0 2>/dev/null || true)
-          gh pr create --base main --head "release/v${VERSION}" --title "Release v${VERSION}" --body "$(cat <<EOF
-          Bumps the version to **${VERSION}** (${RELEASE_TYPE}) in \`web/package.json\` and \`web/package-lock.json\`.
-
-          Merging publishes the release: CI pushes \`ghcr.io/${GITHUB_REPOSITORY}:${VERSION}\`, then creates the tag \`v${VERSION}\` and the GitHub release, with notes generated from the pull requests merged${last:+ since ${last}}. The release gives the image reference to deploy, with its digest.
-          EOF
-          )" | tee -a "$GITHUB_STEP_SUMMARY"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Release v${VERSION}"
+          git tag "v${VERSION}"
+          # Both or neither: a main that moved since the checkout rejects the push.
+          git push --atomic origin HEAD:main "v${VERSION}"
+          image="ghcr.io/${GITHUB_REPOSITORY}:${VERSION}@${DIGEST}"
+          gh release create "v${VERSION}" --title "v${VERSION}" --generate-notes \
+            --notes "Image (version and digest, for verre-dockers): \`${image}\`"
+          echo "### Released v${VERSION}: \`${image}\`" >> "$GITHUB_STEP_SUMMARY"

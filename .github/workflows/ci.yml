@@ -42,7 +42,7 @@ jobs:
       - run: npm ci
       - run: npm run build
 
-  # Builds the image, without pushing it. Its layers are cached for the release job.
+  # Builds the image without pushing it; releases are published by release.yml.
   image:
     runs-on: ubuntu-latest
     needs: [api, web]
@@ -54,80 +54,3 @@ jobs:
           context: .
           platforms: linux/amd64 # Verre
           push: false
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-  # Releases the version of web/package.json when it has no tag yet (after a "Release vX.Y.Z"
-  # pull request, see release.yml): pushes ghcr.io/baptistecdr/debridge:X.Y.Z and :X.Y (private
-  # package), then creates the tag vX.Y.Z and the GitHub release. The tag is the record: a release
-  # that failed halfway is retried by the next push to main, and a released version is never
-  # published twice.
-  release:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    needs: [image]
-    permissions:
-      contents: write # tag and release
-      packages: write # ghcr.io
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - id: version
-        name: Is the version released?
-        run: |
-          version=$(jq -r .version web/package.json)
-          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::web/package.json version '${version}' is not X.Y.Z."
-            exit 1
-          fi
-          echo "version=${version}" >> "$GITHUB_OUTPUT"
-          # --exit-code: 0 the tag exists, 2 it doesn't. Anything else (network, auth) must not be
-          # read as "not released": that would publish the same version again.
-          rc=0
-          git ls-remote --exit-code --tags origin "refs/tags/v${version}" >/dev/null || rc=$?
-          case "$rc" in
-            0) echo "v${version} is already released."; echo "release=false" >> "$GITHUB_OUTPUT" ;;
-            2) echo "release=true" >> "$GITHUB_OUTPUT" ;;
-            *) echo "::error::Could not list the tags (git ls-remote exited with ${rc})."; exit 1 ;;
-          esac
-      - if: steps.version.outputs.release == 'true'
-        id: meta
-        uses: docker/metadata-action@v6.2.0
-        with:
-          images: ghcr.io/${{ github.repository }}
-          tags: |
-            type=semver,pattern={{version}},value=v${{ steps.version.outputs.version }}
-            type=semver,pattern={{major}}.{{minor}},value=v${{ steps.version.outputs.version }}
-      - if: steps.version.outputs.release == 'true'
-        uses: docker/setup-buildx-action@v4.4.1
-      - if: steps.version.outputs.release == 'true'
-        uses: docker/login-action@v4.7.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.repository_owner }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - if: steps.version.outputs.release == 'true'
-        id: build
-        uses: docker/build-push-action@v7.4.0
-        with:
-          context: .
-          platforms: linux/amd64 # Verre
-          push: true
-          build-args: VERSION=${{ steps.version.outputs.version }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-      # The tag only once the image is pushed, so it always means "published".
-      - if: steps.version.outputs.release == 'true'
-        name: Tag and create the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.version }}
-          DIGEST: ${{ steps.build.outputs.digest }}
-        run: |
-          image="ghcr.io/${GITHUB_REPOSITORY}:${VERSION}@${DIGEST}"
-          gh release create "v${VERSION}" --target "$GITHUB_SHA" --title "v${VERSION}" --generate-notes \
-            --notes "Image (version and digest, for verre-dockers): \`${image}\`"
-          {
-            echo "### Released v${VERSION}"
-            echo "\`${image}\`"
-          } >> "$GITHUB_STEP_SUMMARY"
