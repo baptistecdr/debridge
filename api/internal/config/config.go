@@ -123,19 +123,11 @@ func (c *Config) validate() error {
 	return nil
 }
 
-// DefaultExclude is used when DEBRIDGE_EXCLUDE is unset. Setting it, even to
-// an empty value, replaces the default.
-const DefaultExclude = "*.nfo"
-
 // excludePatterns reads DEBRIDGE_EXCLUDE, a comma-separated list of globs
-// matched against file names, ignoring case.
+// matched against file names, ignoring case. Unset, nothing is excluded.
 func excludePatterns() []string {
-	v, ok := os.LookupEnv("DEBRIDGE_EXCLUDE")
-	if !ok {
-		v = DefaultExclude
-	}
 	var out []string
-	for p := range strings.SplitSeq(v, ",") {
+	for p := range strings.SplitSeq(os.Getenv("DEBRIDGE_EXCLUDE"), ",") {
 		if p = strings.TrimSpace(p); p != "" {
 			out = append(out, strings.ToLower(p))
 		}

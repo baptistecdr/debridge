@@ -23,8 +23,8 @@ func TestExcludeDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(c.ExcludePatterns, []string{"*.nfo"}) {
-		t.Fatalf("got %q, want the default *.nfo", c.ExcludePatterns)
+	if c.ExcludePatterns != nil {
+		t.Fatalf("got %q, want nothing excluded by default", c.ExcludePatterns)
 	}
 }
 
@@ -33,7 +33,7 @@ func TestExcludeOverride(t *testing.T) {
 		env  string
 		want []string
 	}{
-		{"", nil}, // set but empty: exclude nothing
+		{"", nil},
 		{" *.NFO , Sample*,,*.txt ", []string{"*.nfo", "sample*", "*.txt"}},
 	} {
 		baseEnv(t)
