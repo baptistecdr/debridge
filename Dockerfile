@@ -12,7 +12,9 @@ COPY api/go.mod api/go.sum ./
 RUN go mod download
 COPY api/ ./
 COPY --from=web /web/dist ./internal/web/dist
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /debridge ./cmd/debridge
+# Set by CI's release job from web/package.json. Declared here, so that only this layer changes.
+ARG VERSION=dev
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /debridge ./cmd/debridge
 # Created here so it can be copied with the right owner: the distroless
 # nonroot user (65532) could not write to a root-owned volume.
 RUN mkdir /data

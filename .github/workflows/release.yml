@@ -1,0 +1,82 @@
+name: Release
+
+# Bumps the version in web/package.json and web/package-lock.json, publishes the image
+# ghcr.io/baptistecdr/debridge:X.Y.Z (and :X.Y, private package), then pushes the "Release vX.Y.Z"
+# commit and its tag to main and creates the GitHub release.
+#
+# The image is pushed first: if the build fails, nothing is committed and the run can simply be
+# started again.
+on:
+  workflow_dispatch:
+    inputs:
+      release_type:
+        description: Release type
+        required: true
+        type: choice
+        default: patch
+        options:
+          - patch
+          - minor
+          - major
+
+concurrency:
+  group: release
+
+jobs:
+  release:
+    name: Release ${{ inputs.release_type }}
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # commit, tag and release
+      packages: write # ghcr.io
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: web/.nvmrc
+
+      - name: Set the ${{ inputs.release_type }} version
+        id: version
+        working-directory: web
+        env:
+          RELEASE_TYPE: ${{ inputs.release_type }}
+        run: |
+          version=$(npm version --no-git-tag-version "$RELEASE_TYPE")
+          version=${version#v}
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "minor=${version%.*}" >> "$GITHUB_OUTPUT" # X.Y
+
+      - uses: docker/setup-buildx-action@v4.4.1
+      - uses: docker/login-action@v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: build
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64 # Verre
+          push: true
+          build-args: VERSION=${{ steps.version.outputs.version }}
+          tags: |
+            ghcr.io/${{ github.repository }}:${{ steps.version.outputs.version }}
+            ghcr.io/${{ github.repository }}:${{ steps.version.outputs.minor }}
+
+      - name: Commit, tag and create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Release v${VERSION}"
+          git tag "v${VERSION}"
+          # Both or neither: a main that moved since the checkout rejects the push.
+          git push --atomic origin HEAD:main "v${VERSION}"
+          image="ghcr.io/${GITHUB_REPOSITORY}:${VERSION}@${DIGEST}"
+          gh release create "v${VERSION}" --title "v${VERSION}" --generate-notes \
+            --notes "Image (version and digest, for verre-dockers): \`${image}\`"
+          echo "### Released v${VERSION}: \`${image}\`" >> "$GITHUB_STEP_SUMMARY"

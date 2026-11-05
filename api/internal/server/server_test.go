@@ -46,7 +46,7 @@ func setup(t *testing.T, a auth.Authenticator) (http.Handler, *store.Store, *fak
 	t.Cleanup(func() { _ = s.Close() })
 	eng := &fakeEngine{}
 	static := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ui") })
-	h := New(s, eng, a, Info{MaxRetries: 5, RetentionDays: 7, PollSeconds: 30}, static, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	h := New(s, eng, a, Info{Version: "1.2.3", MaxRetries: 5, RetentionDays: 7, PollSeconds: 30}, static, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	return h, s, eng
 }
 
@@ -205,6 +205,15 @@ func TestRetryFailed(t *testing.T) {
 	rec := do(t, h, "POST", "/api/items/retry-failed", nil, csrfHdr)
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"relaunched":2`) || eng.wakes != 1 {
 		t.Fatalf("retry-failed = %d %s (wakes %d)", rec.Code, rec.Body, eng.wakes)
+	}
+}
+
+func TestMe(t *testing.T) {
+	h, _, _ := setup(t, auth.None{})
+	var me map[string]any
+	_ = json.Unmarshal(do(t, h, "GET", "/api/me", nil, nil).Body.Bytes(), &me)
+	if me["email"] != "dev@localhost" || me["version"] != "1.2.3" || me["maxRetries"] != float64(5) {
+		t.Fatalf("/api/me = %v", me)
 	}
 }
 

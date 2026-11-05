@@ -94,15 +94,19 @@ GitHub Actions are pinned to explicit versions and container images to a version
 
 ## Releases
 
-Push a version tag (signed, like every commit on `main`):
+Run the [Release](.github/workflows/release.yml) workflow on `main` (Actions → Release → Run
+workflow) and choose `patch`, `minor` or `major`:
 
 ```bash
-git tag -s v0.1.0 -m v0.1.0 && git push origin v0.1.0
+gh workflow run release.yml -f release_type=patch
 ```
 
-CI tests it, then publishes `ghcr.io/baptistecdr/debridge:0.1.0` (and `:0.1`). The package is
-private. The run's summary gives the reference to deploy, version and digest, e.g.
-`ghcr.io/baptistecdr/debridge:0.1.0@sha256:…`.
+It bumps the version in `web/package.json` and `web/package-lock.json` (`npm version`), publishes
+`ghcr.io/baptistecdr/debridge:X.Y.Z` (and `:X.Y`, a private package), pushes the
+**Release vX.Y.Z** commit and its tag to `main`, and creates the GitHub release. The release notes
+give the image reference to deploy, version and digest (`ghcr.io/baptistecdr/debridge:X.Y.Z@sha256:…`).
+
+The running version is shown at the bottom of the page and in `/api/me`.
 
 To embed a UI build in a local `go build`, copy `web/dist/*` into `api/internal/web/dist/` (the Dockerfile does this for you).
 
