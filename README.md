@@ -89,7 +89,20 @@ cd web && npm install && npm run dev
 cd api && go test -race ./... && golangci-lint run ./...
 ```
 
-Container images and GitHub Actions are pinned by digest; [Renovate](renovate.json) keeps them current.
+GitHub Actions are pinned to explicit versions and container images to a version and digest;
+[Renovate](renovate.json) keeps them current.
+
+## Releases
+
+Push a version tag (signed, like every commit on `main`):
+
+```bash
+git tag -s v0.1.0 -m v0.1.0 && git push origin v0.1.0
+```
+
+CI tests it, then publishes `ghcr.io/baptistecdr/debridge:0.1.0` (and `:0.1`). The package is
+private. The run's summary gives the reference to deploy, version and digest, e.g.
+`ghcr.io/baptistecdr/debridge:0.1.0@sha256:…`.
 
 To embed a UI build in a local `go build`, copy `web/dist/*` into `api/internal/web/dist/` (the Dockerfile does this for you).
 
