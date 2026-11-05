@@ -68,7 +68,7 @@ docker compose up -d --build
 | `DEBRIDGE_RETENTION_DAYS` | `7` | Done/failed items are deleted after this many days |
 | `DEBRIDGE_PENDING_TIMEOUT_DAYS` | `3` | An item still pending after this long is marked failed |
 | `DEBRIDGE_CLEANUP_INTERVAL` | `1h` | How often the cleaner runs |
-| `DEBRIDGE_EXCLUDE` | | Comma-separated globs of file names never sent to aria2, e.g. `*.nfo,Sample*` |
+| `DEBRIDGE_EXCLUDE` | | Comma-separated globs of torrent file names never sent to aria2, case-insensitive, e.g. `*.nfo,*.txt,Sample*`. Unset, every file is sent |
 | `DEBRIDGE_DB_PATH` | `debridge.db` (`/data/debridge.db` in the image) | SQLite file |
 | `DEBRIDGE_LISTEN` | `:8080` | Listen address |
 | `DEBRIDGE_ALLDEBRID_BASE_URL` | `https://api.alldebrid.com` | For tests or a proxy |

@@ -16,7 +16,7 @@ import (
 
 func tree() []alldebrid.FileNode {
 	return []alldebrid.FileNode{
-		{N: "Show", E: []alldebrid.FileNode{{N: "a.mkv", L: "L1"}, {N: "a.nfo", L: "L2"}}},
+		{N: "Show", E: []alldebrid.FileNode{{N: "a.mkv", L: "L1"}, {N: "a.NFO", L: "L2"}}}, // excluded by "*.nfo", whatever the case
 		{N: "b.mkv", L: "L3"},
 	}
 }
