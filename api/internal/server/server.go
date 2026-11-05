@@ -38,9 +38,10 @@ type Engine interface {
 
 // Info is what the UI needs to know about the server's policies.
 type Info struct {
-	MaxRetries    int `json:"maxRetries"`
-	RetentionDays int `json:"retentionDays"`
-	PollSeconds   int `json:"pollSeconds"`
+	Version       string `json:"version"`
+	MaxRetries    int    `json:"maxRetries"`
+	RetentionDays int    `json:"retentionDays"`
+	PollSeconds   int    `json:"pollSeconds"`
 }
 
 type Server struct {

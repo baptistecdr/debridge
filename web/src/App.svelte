@@ -131,6 +131,10 @@
       </p>
     {/if}
   </section>
+
+  {#if user}
+    <footer>Debridge {user.version === 'dev' ? 'dev' : `v${user.version}`}</footer>
+  {/if}
 </main>
 
 <style>
@@ -149,4 +153,5 @@
   .count { opacity: 0.7; font-variant-numeric: tabular-nums; }
   .empty { color: var(--muted); text-align: center; padding: 1.5rem 0 0.5rem; }
   .footnote { color: var(--muted); font-size: 0.82rem; margin: 1rem 0 0; }
+  footer { color: var(--muted); font-size: 0.78rem; text-align: center; }
 </style>

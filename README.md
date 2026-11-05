@@ -94,15 +94,29 @@ GitHub Actions are pinned to explicit versions and container images to a version
 
 ## Releases
 
-Push a version tag (signed, like every commit on `main`):
+The version lives in `web/package.json`; never push a tag by hand.
 
-```bash
-git tag -s v0.1.0 -m v0.1.0 && git push origin v0.1.0
-```
+1. Run the [Release](.github/workflows/release.yml) workflow (Actions → Release → Run workflow)
+   and choose `patch`, `minor` or `major`. It bumps the version in `web/package.json` and
+   `web/package-lock.json` (`npm version`) and opens a **Release vX.Y.Z** pull request. The
+   commit is signed by GitHub.
 
-CI tests it, then publishes `ghcr.io/baptistecdr/debridge:0.1.0` (and `:0.1`). The package is
-private. The run's summary gives the reference to deploy, version and digest, e.g.
-`ghcr.io/baptistecdr/debridge:0.1.0@sha256:…`.
+   ```bash
+   gh workflow run release.yml -f release_type=patch
+   ```
+
+2. Merge it once CI passes. CI's `release` job then sees a version without a tag on `main`:
+   - it publishes `ghcr.io/baptistecdr/debridge:X.Y.Z` (and `:X.Y`), a private package;
+   - it creates the tag `vX.Y.Z` and the GitHub release, with notes generated from the merged
+     pull requests and the image reference to deploy, version and digest
+     (`ghcr.io/baptistecdr/debridge:X.Y.Z@sha256:…`).
+
+The tag is only created once the image is pushed. A release that failed halfway is retried by the
+next push to `main`. The running version is shown at the bottom of the page and in `/api/me`.
+
+The Release workflow needs a `RELEASE_TOKEN` secret: a fine-grained token for this repository
+only, with *Contents* and *Pull requests* read and write. A pull request opened with the built-in
+token would not run CI, and could not be merged.
 
 To embed a UI build in a local `go build`, copy `web/dist/*` into `api/internal/web/dist/` (the Dockerfile does this for you).
 

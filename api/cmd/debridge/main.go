@@ -21,6 +21,9 @@ import (
 	"github.com/baptistecdr/debridge/internal/web"
 )
 
+// version is set at build time (-ldflags "-X main.version=X.Y.Z", see the Dockerfile).
+var version = "dev"
+
 func main() {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	if err := run(log); err != nil {
@@ -75,7 +78,7 @@ func run(log *slog.Logger) error {
 	engineDone := make(chan struct{})
 	go func() { eng.Run(ctx); close(engineDone) }()
 
-	info := server.Info{MaxRetries: cfg.MaxRetries, RetentionDays: cfg.RetentionDays, PollSeconds: int(cfg.PollInterval.Seconds())}
+	info := server.Info{Version: version, MaxRetries: cfg.MaxRetries, RetentionDays: cfg.RetentionDays, PollSeconds: int(cfg.PollInterval.Seconds())}
 	srv := &http.Server{
 		Addr:              cfg.Listen,
 		Handler:           server.New(st, eng, authn, info, web.Handler(), log),
@@ -87,7 +90,7 @@ func run(log *slog.Logger) error {
 	}
 	serveErr := make(chan error, 1)
 	go func() {
-		log.Info("listening", "addr", cfg.Listen, "auth", cfg.AuthMode, "workers", cfg.Workers)
+		log.Info("listening", "version", version, "addr", cfg.Listen, "auth", cfg.AuthMode, "workers", cfg.Workers)
 		serveErr <- srv.ListenAndServe()
 	}()
 
