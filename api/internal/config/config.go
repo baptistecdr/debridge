@@ -4,6 +4,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -39,7 +40,7 @@ type Config struct {
 	RetentionDays   int           // finished/failed items older than this are deleted
 	PendingTimeout  time.Duration // pending items older than this are marked failed
 	CleanupInterval time.Duration
-	ExcludePatterns []string // glob patterns of file names never sent to aria2
+	ExcludePatterns []string // lower-case globs of file names never sent to aria2
 }
 
 func Load() (*Config, error) {
@@ -81,11 +82,7 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 	c.PendingTimeout = time.Duration(pendingDays) * 24 * time.Hour
-	for p := range strings.SplitSeq(os.Getenv("DEBRIDGE_EXCLUDE"), ",") {
-		if p = strings.TrimSpace(p); p != "" {
-			c.ExcludePatterns = append(c.ExcludePatterns, p)
-		}
-	}
+	c.ExcludePatterns = excludePatterns()
 	if err := c.validate(); err != nil {
 		return nil, err
 	}
@@ -115,10 +112,35 @@ func (c *Config) validate() error {
 	if c.Workers < 1 || c.Workers > 32 {
 		problems = append(problems, "DEBRIDGE_WORKERS must be between 1 and 32")
 	}
+	for _, p := range c.ExcludePatterns {
+		if _, err := path.Match(p, ""); err != nil || strings.Contains(p, "/") {
+			problems = append(problems, fmt.Sprintf("DEBRIDGE_EXCLUDE: %q is not a valid file name pattern", p))
+		}
+	}
 	if len(problems) > 0 {
 		return fmt.Errorf("invalid configuration: %s", strings.Join(problems, "; "))
 	}
 	return nil
+}
+
+// DefaultExclude is used when DEBRIDGE_EXCLUDE is unset. Setting it, even to
+// an empty value, replaces the default.
+const DefaultExclude = "*.nfo"
+
+// excludePatterns reads DEBRIDGE_EXCLUDE, a comma-separated list of globs
+// matched against file names, ignoring case.
+func excludePatterns() []string {
+	v, ok := os.LookupEnv("DEBRIDGE_EXCLUDE")
+	if !ok {
+		v = DefaultExclude
+	}
+	var out []string
+	for p := range strings.SplitSeq(v, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, strings.ToLower(p))
+		}
+	}
+	return out
 }
 
 func env(key, def string) string {

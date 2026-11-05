@@ -90,7 +90,7 @@ func run(log *slog.Logger) error {
 	}
 	serveErr := make(chan error, 1)
 	go func() {
-		log.Info("listening", "version", version, "addr", cfg.Listen, "auth", cfg.AuthMode, "workers", cfg.Workers)
+		log.Info("listening", "version", version, "addr", cfg.Listen, "auth", cfg.AuthMode, "workers", cfg.Workers, "exclude", cfg.ExcludePatterns)
 		serveErr <- srv.ListenAndServe()
 	}()
 

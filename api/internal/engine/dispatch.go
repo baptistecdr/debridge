@@ -134,9 +134,12 @@ func (e *Engine) filter(files []file) []file {
 	return kept
 }
 
+// excluded reports whether a file name matches an exclude pattern, ignoring
+// case, so "*.nfo" also skips "Movie.NFO".
 func (e *Engine) excluded(name string) bool {
+	name = strings.ToLower(name)
 	for _, p := range e.cfg.Exclude {
-		if ok, _ := path.Match(p, name); ok {
+		if ok, _ := path.Match(strings.ToLower(p), name); ok {
 			return true
 		}
 	}
