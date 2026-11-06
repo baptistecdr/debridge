@@ -242,15 +242,15 @@ func (e *Engine) process(ctx context.Context, it *store.Item, st *tickState) {
 		default:
 			err = fmt.Errorf("unknown stage %q", stage)
 		}
-		if ctx.Err() != nil {
-			return // shutting down: leave the item as it is, it stays due
-		}
-
-		now := e.now()
 		if err != nil {
-			e.fail(ctx, it, err, log)
+			if ctx.Err() == nil {
+				e.fail(ctx, it, err, log)
+			} // else shutting down: not the item's fault, leave it due
 			return
 		}
+		// The step completed, maybe just as shutdown began: persist it anyway
+		// (save ignores cancellation), or a restart would repeat it.
+		now := e.now()
 		e.healthy()
 		switch {
 		case done:
@@ -267,7 +267,7 @@ func (e *Engine) process(ctx context.Context, it *store.Item, st *tickState) {
 		// moving on, so progress (e.g. the AllDebrid magnet ID) is never lost.
 		it.Attempts, it.LastError = 0, ""
 		e.save(ctx, it, log)
-		if it.Stage == stage || it.Stage == store.StageWait {
+		if ctx.Err() != nil || it.Stage == stage || it.Stage == store.StageWait {
 			// Never loop without progress. After a fresh submit, also leave
 			// the first status check to the next tick: the item is already
 			// due, and AllDebrid needs a moment to list a new magnet.
@@ -276,8 +276,10 @@ func (e *Engine) process(ctx context.Context, it *store.Item, st *tickState) {
 	}
 }
 
+// save persists the item even during shutdown: it records work already done
+// at AllDebrid or aria2.
 func (e *Engine) save(ctx context.Context, it *store.Item, log *slog.Logger) {
-	if err := e.store.Save(ctx, it, e.now().Unix()); err != nil && !errors.Is(err, store.ErrNotFound) {
+	if err := e.store.Save(context.WithoutCancel(ctx), it, e.now().Unix()); err != nil && !errors.Is(err, store.ErrNotFound) {
 		log.Error("save item", "err", err)
 	}
 }

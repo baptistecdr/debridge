@@ -23,6 +23,8 @@ const (
 	maxBody      = 64 << 20
 	maxLinksText = 1 << 20
 	maxEntries   = 500
+	// responseTimeout is how long add may take to answer once the upload is read.
+	responseTimeout = time.Minute
 	// csrfHeader must be present on every state-changing request. A browser
 	// only lets same-origin scripts set it, so a malicious site cannot forge
 	// requests with the user's Cloudflare Access cookie.
@@ -149,6 +151,10 @@ type Result struct {
 func (s *Server) add(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 	entries, err := readEntries(r)
+	// The server's WriteTimeout counts from the request headers, so a slow
+	// upload would leave no time to answer: restart it now the body is read.
+	// Unsupported in tests (httptest.ResponseRecorder); nothing to do then.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(responseTimeout))
 	if err != nil {
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			writeErr(w, http.StatusRequestEntityTooLarge, "request too large")

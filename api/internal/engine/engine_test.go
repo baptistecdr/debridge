@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -439,6 +440,50 @@ func TestHosterLinks(t *testing.T) {
 	})
 }
 
+// A shutdown that starts right after aria2 accepted a download must not lose
+// that progress: a restart would send the download again.
+func TestShutdownAfterSendKeepsProgress(t *testing.T) {
+	for _, kind := range []string{"link", "magnet"} {
+		t.Run(kind, func(t *testing.T) {
+			e := newEnv(t)
+			e.ad.upload = ready("Cool")
+			e.ad.files[7] = []alldebrid.FileNode{{N: "a.mkv", L: "L1"}, {N: "b.mkv", L: "L2"}}
+			it := e.add(kind, "https://host/f", "k", nil)
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			e.dl.added = func(string) { cancel() } // SIGTERM while aria2 answers
+			e.eng.Tick(ctx)
+			e.eng.Drain()
+			e.dl.added = nil
+
+			e.tick(time.Hour) // "restart"
+			e.tick(time.Hour)
+			uris := e.dl.uris()
+			if len(uris) != len(slices.Compact(slices.Sorted(slices.Values(uris)))) {
+				t.Fatalf("a download was sent twice: %v", uris)
+			}
+			if got := e.get(it.ID); got.State != store.StateDone {
+				t.Fatalf("item = %+v", got)
+			}
+		})
+	}
+}
+
+// A hoster link already in aria2 is never sent again, even if the item's
+// progress was not saved.
+func TestSentLinkIsNotResent(t *testing.T) {
+	e := newEnv(t)
+	it := e.add("link", "https://host/f", "k", nil)
+	if err := e.store.MarkSent(context.Background(), it.ID, it.Source); err != nil {
+		t.Fatal(err)
+	}
+	e.tick(0)
+	if got := e.get(it.ID); got.State != store.StateDone || len(e.dl.uris()) != 0 || len(e.ad.unlocks) != 0 {
+		t.Fatalf("item = %+v, aria2 %v, unlocks %v", got, e.dl.uris(), e.ad.unlocks)
+	}
+}
+
 func TestCleanExpiresStuckAndDeletesOld(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
@@ -457,6 +502,22 @@ func TestCleanExpiresStuckAndDeletesOld(t *testing.T) {
 	}
 	if got := e.get(stuck.ID); got.State != store.StateFailed {
 		t.Errorf("item pending past the timeout should fail: %+v", got)
+	}
+}
+
+// A long outage must keep pausing for the maximum delay, never overflow into
+// a pause in the past.
+func TestLongOutageKeepsMaxPause(t *testing.T) {
+	e := newEnv(t)
+	for range 100 {
+		until := e.eng.enterOutage(errors.New("down"))
+		if want := e.clock.Add(outageMaxDelay); until.After(want) || until.Before(e.clock.Add(outageBaseDelay)) {
+			t.Fatalf("after %d failures: paused until %v, want at most %v", e.eng.outage.failures, until, want)
+		}
+		e.clock = until // the pause expires, the service is still down
+	}
+	if until := e.eng.enterOutage(errors.New("down")); !until.Equal(e.clock.Add(outageMaxDelay)) {
+		t.Fatalf("paused until %v, want %v", until, e.clock.Add(outageMaxDelay))
 	}
 }
 
