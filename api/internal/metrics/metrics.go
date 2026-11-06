@@ -15,6 +15,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
+	"github.com/baptistecdr/debridge/internal/input"
 	"github.com/baptistecdr/debridge/internal/store"
 )
 
@@ -25,6 +26,32 @@ const (
 	ResultOK          = "ok"
 	ResultError       = "error"       // the call failed for this item
 	ResultUnavailable = "unavailable" // the service is down, rate limited or refuses the account
+)
+
+// Services and their operations, the labels of Calls and CallDuration.
+const (
+	ServiceAllDebrid = "alldebrid"
+	ServiceAria2     = "aria2"
+
+	OpUploadMagnets  = "upload_magnets"
+	OpUploadTorrents = "upload_torrents"
+	OpMagnets        = "magnets"
+	OpMagnetFiles    = "magnet_files"
+	OpRestartMagnet  = "restart_magnet"
+	OpUnlock         = "unlock"
+	OpDelayedLink    = "delayed_link"
+	OpAddURI         = "add_uri"
+)
+
+// operations lists every service and operation the engine calls.
+var operations = map[string][]string{
+	ServiceAllDebrid: {OpUploadMagnets, OpUploadTorrents, OpMagnets, OpMagnetFiles, OpRestartMagnet, OpUnlock, OpDelayedLink},
+	ServiceAria2:     {OpAddURI},
+}
+
+var (
+	kinds  = []input.Kind{input.KindMagnet, input.KindTorrent, input.KindLink}
+	stages = []store.Stage{store.StageSubmit, store.StageWait, store.StageDispatch}
 )
 
 // Metrics holds every metric Debridge updates as it works. The zero value is
@@ -119,15 +146,40 @@ func New() *Metrics {
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
 	)
-	// Series that exist from the start, so a dashboard shows 0 rather than
-	// nothing until the first event.
+	m.initSeries()
+	return m
+}
+
+// initSeries exports every label combination at 0 from the start. A series
+// that only appears on its first event starts at 1: a graph of its
+// increase (difference, rate) has no 0 to compare with, so it misses that
+// event, and a dashboard shows nothing instead of 0 until then.
+func (m *Metrics) initSeries() {
 	for _, r := range []string{"queued", "duplicate", "rejected"} {
 		m.Submissions.WithLabelValues(r)
 	}
 	for _, r := range []string{"user", "retention"} {
 		m.ItemsDeleted.WithLabelValues(r)
 	}
-	return m
+	for _, k := range kinds {
+		m.ItemsAdded.WithLabelValues(string(k))
+		m.ItemsCompleted.WithLabelValues(string(k))
+		m.ItemDuration.WithLabelValues(string(k))
+		for _, st := range stages {
+			m.ItemsFailed.WithLabelValues(string(k), string(st))
+		}
+	}
+	for _, st := range stages {
+		m.ItemErrors.WithLabelValues(string(st))
+	}
+	for svc, ops := range operations {
+		for _, op := range ops {
+			m.CallDuration.WithLabelValues(svc, op)
+			for _, r := range []string{ResultOK, ResultError, ResultUnavailable} {
+				m.Calls.WithLabelValues(svc, op, r)
+			}
+		}
+	}
 }
 
 // Observe records the outcome and duration of one call to a service.

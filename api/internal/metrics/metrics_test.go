@@ -69,3 +69,26 @@ func TestScrape(t *testing.T) {
 		t.Error("a failing store should report store_up 0 and no item counts")
 	}
 }
+
+// A labelled series must exist at 0 before its first event, or a graph of
+// its increase misses that event (it would start at 1).
+func TestEveryLabelledSeriesStartsAtZero(t *testing.T) {
+	m := New()
+	m.Register(Gauges{Busy: func() int { return 0 }, Paused: func() bool { return false }, Store: &fakeStore{}})
+	out := scrape(t, m)
+	for _, want := range []string{
+		`debridge_items_added_total{kind="torrent"} 0`,
+		`debridge_items_completed_total{kind="magnet"} 0`,
+		`debridge_items_completed_total{kind="link"} 0`,
+		`debridge_items_failed_total{kind="link",stage="wait"} 0`,
+		`debridge_item_errors_total{stage="dispatch"} 0`,
+		`debridge_item_duration_seconds_count{kind="magnet"} 0`,
+		`debridge_calls_total{op="unlock",result="unavailable",service="alldebrid"} 0`,
+		`debridge_calls_total{op="add_uri",result="ok",service="aria2"} 0`,
+		`debridge_call_duration_seconds_count{op="add_uri",service="aria2"} 0`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+}
