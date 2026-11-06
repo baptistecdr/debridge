@@ -2,17 +2,19 @@ module github.com/baptistecdr/debridge
 
 go 1.27.3
 
-require modernc.org/sqlite v1.61.1
+require (
+	github.com/MicahParks/keyfunc/v3 v3.9.1
+	github.com/golang-jwt/jwt/v5 v5.3.1
+	github.com/pierre-emmanuelJ/open-alldebrid/sdks/go v0.0.0-20261010085756-8ddbf827d5b7
+	modernc.org/sqlite v1.61.1
+)
 
 require (
 	github.com/MicahParks/jwkset v0.11.4 // indirect
-	github.com/MicahParks/keyfunc/v3 v3.9.1 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
-	github.com/golang-jwt/jwt/v5 v5.3.1 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
-	github.com/pierre-emmanuelJ/open-alldebrid/sdks/go v0.0.0-20261010085756-8ddbf827d5b7 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
 	golang.org/x/sys v0.49.0 // indirect
 	golang.org/x/time v0.15.0 // indirect

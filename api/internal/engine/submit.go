@@ -62,6 +62,9 @@ func (e *Engine) accepted(it *store.Item, res []alldebrid.UploadedMagnet) error 
 }
 
 func (e *Engine) submitLink(ctx context.Context, it *store.Item) (bool, error) {
+	if sent, err := e.linkSent(ctx, it); sent || err != nil {
+		return sent, err
+	}
 	u, err := e.ad.Unlock(ctx, it.Source, "")
 	if err != nil {
 		return false, err
@@ -80,6 +83,13 @@ func (e *Engine) submitLink(ctx context.Context, it *store.Item) (bool, error) {
 
 func isDelayed(id string) bool { return id != "" && id != "0" }
 
+// linkSent reports whether a hoster link already reached aria2, e.g. when the
+// item's progress could not be saved afterwards, so it is never sent twice.
+func (e *Engine) linkSent(ctx context.Context, it *store.Item) (bool, error) {
+	sent, err := e.store.SentFiles(ctx, it.ID)
+	return sent[it.Source], err
+}
+
 func (e *Engine) sendLink(ctx context.Context, it *store.Item, link string) error {
 	opts := map[string]string{}
 	if e.cfg.DownloadDir != "" {
@@ -91,7 +101,8 @@ func (e *Engine) sendLink(ctx context.Context, it *store.Item, link string) erro
 	if _, err := e.dl.AddURI(ctx, link, opts); err != nil {
 		return err
 	}
-	return e.store.MarkSent(ctx, it.ID, it.Source)
+	// aria2 has the link: record it even if shutdown has begun.
+	return e.store.MarkSent(context.WithoutCancel(ctx), it.ID, it.Source)
 }
 
 // wait checks whether AllDebrid has the files ready. done is only ever true
@@ -126,6 +137,9 @@ func (e *Engine) wait(ctx context.Context, it *store.Item, st *tickState) (done,
 }
 
 func (e *Engine) waitLink(ctx context.Context, it *store.Item) (done, waiting bool, err error) {
+	if sent, err := e.linkSent(ctx, it); sent || err != nil {
+		return sent, false, err
+	}
 	d, err := e.ad.DelayedLink(ctx, it.DelayedID)
 	if err != nil {
 		return false, false, err

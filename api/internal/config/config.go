@@ -109,6 +109,21 @@ func (c *Config) validate() error {
 	if c.RetentionDays < 1 {
 		problems = append(problems, "DEBRIDGE_RETENTION_DAYS must be >= 1")
 	}
+	for _, d := range []struct {
+		key string
+		val time.Duration
+	}{
+		{"DEBRIDGE_POLL_INTERVAL", c.PollInterval},
+		{"DEBRIDGE_RETRY_BASE_DELAY", c.RetryBaseDelay},
+		{"DEBRIDGE_CLEANUP_INTERVAL", c.CleanupInterval},
+	} {
+		if d.val <= 0 {
+			problems = append(problems, d.key+" must be > 0")
+		}
+	}
+	if c.PendingTimeout < 24*time.Hour {
+		problems = append(problems, "DEBRIDGE_PENDING_TIMEOUT_DAYS must be >= 1")
+	}
 	if c.Workers < 1 || c.Workers > 32 {
 		problems = append(problems, "DEBRIDGE_WORKERS must be between 1 and 32")
 	}

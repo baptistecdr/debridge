@@ -121,6 +121,7 @@ type fakeDL struct {
 	failOn map[string]error         // one-shot failures by URI
 	down   error                    // fails every call while set
 	block  map[string]chan struct{} // calls for this URI wait until closed
+	added  func(uri string)         // called after a successful call
 }
 
 func (d *fakeDL) AddURI(_ context.Context, uri string, opts map[string]string) (string, error) {
@@ -140,6 +141,9 @@ func (d *fakeDL) AddURI(_ context.Context, uri string, opts map[string]string) (
 		return "", err
 	}
 	d.calls = append(d.calls, dlCall{uri, opts})
+	if d.added != nil {
+		d.added(uri)
+	}
 	return "gid", nil
 }
 

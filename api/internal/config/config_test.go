@@ -58,3 +58,20 @@ func TestExcludeInvalid(t *testing.T) {
 		}
 	}
 }
+
+// Non-positive intervals would panic (time.NewTicker) or hammer AllDebrid.
+func TestNonPositiveDurationsAreRejected(t *testing.T) {
+	for key, val := range map[string]string{
+		"DEBRIDGE_POLL_INTERVAL":        "0s",
+		"DEBRIDGE_RETRY_BASE_DELAY":     "-1s",
+		"DEBRIDGE_CLEANUP_INTERVAL":     "0s",
+		"DEBRIDGE_PENDING_TIMEOUT_DAYS": "0",
+	} {
+		baseEnv(t)
+		t.Setenv(key, val)
+		_, err := Load()
+		if err == nil || !strings.Contains(err.Error(), key) {
+			t.Errorf("%s=%s: got %v, want a %s error", key, val, err, key)
+		}
+	}
+}

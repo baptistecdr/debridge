@@ -247,3 +247,35 @@ func TestAddLimits(t *testing.T) {
 		t.Errorf("JSON submission = %d: %s", rec.Code, rec.Body)
 	}
 }
+
+// An upload slower than the server's WriteTimeout must still get its answer:
+// the items are created, so a lost response would make the user resubmit.
+func TestSlowUploadStillGetsAnAnswer(t *testing.T) {
+	h, _, _ := setup(t, auth.None{})
+	ts := httptest.NewUnstartedServer(h)
+	ts.Config.WriteTimeout = 100 * time.Millisecond
+	ts.Start()
+	defer ts.Close()
+
+	body, pw := io.Pipe()
+	go func() {
+		_, _ = io.WriteString(pw, `{"links": "magnet:?xt=urn:btih:`)
+		time.Sleep(300 * time.Millisecond) // well past WriteTimeout
+		_, _ = io.WriteString(pw, hash+`"}`)
+		_ = pw.Close()
+	}()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL+"/api/items", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Requested-With", "debridge")
+	resp, err := ts.Client().Do(req)
+	if err != nil {
+		t.Fatalf("no answer: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+}
