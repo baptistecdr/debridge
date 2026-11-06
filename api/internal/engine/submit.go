@@ -101,6 +101,7 @@ func (e *Engine) sendLink(ctx context.Context, it *store.Item, link string) erro
 	if _, err := e.dl.AddURI(ctx, link, opts); err != nil {
 		return err
 	}
+	e.m.FilesSent.Inc()
 	// aria2 has the link: record it even if shutdown has begun.
 	return e.store.MarkSent(context.WithoutCancel(ctx), it.ID, it.Source)
 }

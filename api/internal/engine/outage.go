@@ -83,6 +83,7 @@ func (e *Engine) enterOutage(err error) time.Time {
 		return e.outage.until // another worker already paused us
 	}
 	e.outage.failures++
+	e.m.Outages.Inc()
 	// backoff stops doubling at its cap: a shift by the failure count would
 	// overflow after a few hours of outage and stop pausing altogether.
 	delay := min(backoff(outageBaseDelay, e.outage.failures), outageMaxDelay)

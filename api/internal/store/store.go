@@ -375,6 +375,44 @@ func (s *Store) Reap(ctx context.Context, now, pendingBefore, retainBefore int64
 	return expired, deleted, nil
 }
 
+// StateStage is a state and stage pair, a key of Stats.Items.
+type StateStage struct {
+	State State
+	Stage Stage
+}
+
+// Stats summarises the queue for monitoring.
+type Stats struct {
+	Items         map[StateStage]int
+	OldestPending int64 // pending_since of the oldest pending item, 0 if none
+	Due           int   // pending items whose next attempt is due at now
+}
+
+// Stats counts the items by state and stage.
+func (s *Store) Stats(ctx context.Context, now int64) (Stats, error) {
+	st := Stats{Items: map[StateStage]int{}}
+	rows, err := s.db.QueryContext(ctx, `select state, stage, count(*) from items group by state, stage`)
+	if err != nil {
+		return st, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k StateStage
+		var n int
+		if err := rows.Scan(&k.State, &k.Stage, &n); err != nil {
+			return st, err
+		}
+		st.Items[k] = n
+	}
+	if err := rows.Err(); err != nil {
+		return st, err
+	}
+	err = s.db.QueryRowContext(ctx, `select coalesce(min(pending_since), 0),
+		count(case when next_attempt_at <= ? then 1 end) from items where state = 'pending'`, now).
+		Scan(&st.OldestPending, &st.Due)
+	return st, err
+}
+
 func affected(res sql.Result, err error) error {
 	if err != nil {
 		return err

@@ -16,8 +16,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
 	"github.com/baptistecdr/debridge/internal/auth"
 	"github.com/baptistecdr/debridge/internal/engine"
+	"github.com/baptistecdr/debridge/internal/metrics"
 	"github.com/baptistecdr/debridge/internal/store"
 )
 
@@ -46,7 +49,7 @@ func setup(t *testing.T, a auth.Authenticator) (http.Handler, *store.Store, *fak
 	t.Cleanup(func() { _ = s.Close() })
 	eng := &fakeEngine{}
 	static := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ui") })
-	h := New(s, eng, a, Info{Version: "1.2.3", MaxRetries: 5, RetentionDays: 7, PollSeconds: 30}, static, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	h := New(s, eng, a, Info{Version: "1.2.3", MaxRetries: 5, RetentionDays: 7, PollSeconds: 30}, nil, static, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	return h, s, eng
 }
 
@@ -277,5 +280,34 @@ func TestSlowUploadStillGetsAnAnswer(t *testing.T) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d", resp.StatusCode)
+	}
+}
+
+func TestMetrics(t *testing.T) {
+	s, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	m := metrics.New()
+	h := New(s, &fakeEngine{}, auth.None{}, Info{}, m, http.NotFoundHandler(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	upload(t, h, "magnet:?xt=urn:btih:"+hash+"\nmagnet:?xt=urn:btih:"+hash+"\nnonsense", nil)
+	for result, want := range map[string]float64{"queued": 1, "duplicate": 1, "rejected": 1} {
+		if got := testutil.ToFloat64(m.Submissions.WithLabelValues(result)); got != want {
+			t.Errorf("submissions{%s} = %v, want %v", result, got, want)
+		}
+	}
+	if got := testutil.ToFloat64(m.ItemsAdded.WithLabelValues("magnet")); got != 1 {
+		t.Errorf("added = %v", got)
+	}
+	if rec := do(t, h, "DELETE", "/api/items/1", nil, csrfHdr); rec.Code != 204 {
+		t.Fatalf("delete = %d", rec.Code)
+	}
+	if got := testutil.ToFloat64(m.ItemsDeleted.WithLabelValues("user")); got != 1 {
+		t.Errorf("deleted = %v", got)
+	}
+	if rec := do(t, h, "GET", "/metrics", nil, nil); rec.Code == 200 {
+		t.Error("the API listener must not serve the metrics")
 	}
 }

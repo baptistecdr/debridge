@@ -20,8 +20,9 @@ const (
 )
 
 type Config struct {
-	Listen string
-	DBPath string
+	Listen        string
+	MetricsListen string // address of the Prometheus metrics endpoint; empty = disabled
+	DBPath        string
 
 	AuthMode         AuthMode
 	CFTeamDomain     string // e.g. myteam.cloudflareaccess.com
@@ -46,6 +47,7 @@ type Config struct {
 func Load() (*Config, error) {
 	c := &Config{
 		Listen:           env("DEBRIDGE_LISTEN", ":8080"),
+		MetricsListen:    os.Getenv("DEBRIDGE_METRICS_LISTEN"),
 		DBPath:           env("DEBRIDGE_DB_PATH", "debridge.db"),
 		AuthMode:         AuthMode(env("DEBRIDGE_AUTH_MODE", string(AuthCloudflare))),
 		CFTeamDomain:     strings.TrimPrefix(strings.TrimPrefix(os.Getenv("DEBRIDGE_CF_TEAM_DOMAIN"), "https://"), "http://"),

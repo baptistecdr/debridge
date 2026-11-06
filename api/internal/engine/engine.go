@@ -28,6 +28,7 @@ import (
 
 	alldebrid "github.com/pierre-emmanuelJ/open-alldebrid/sdks/go"
 
+	"github.com/baptistecdr/debridge/internal/metrics"
 	"github.com/baptistecdr/debridge/internal/store"
 )
 
@@ -57,6 +58,7 @@ type Settings struct {
 	RetentionDays   int
 	PendingTimeout  time.Duration
 	CleanupInterval time.Duration
+	Metrics         *metrics.Metrics // nil: a private, unexported set
 }
 
 type Engine struct {
@@ -65,6 +67,7 @@ type Engine struct {
 	dl    Downloader
 	cfg   Settings
 	log   *slog.Logger
+	m     *metrics.Metrics
 	now   func() time.Time
 	wake  chan struct{}
 
@@ -85,8 +88,12 @@ func New(s *store.Store, ad Debrid, dl Downloader, cfg *Settings, log *slog.Logg
 	if c.Workers < 1 {
 		c.Workers = 1
 	}
+	m := c.Metrics
+	if m == nil {
+		m = metrics.New()
+	}
 	return &Engine{
-		store: s, ad: ad, dl: dl, cfg: c, log: log, now: time.Now,
+		store: s, ad: instrumentedDebrid{ad, m}, dl: instrumentedDownloader{dl, m}, cfg: c, log: log, m: m, now: time.Now,
 		wake:     make(chan struct{}, 1),
 		slots:    make(chan struct{}, c.Workers),
 		inFlight: map[int64]bool{},
@@ -125,6 +132,15 @@ func (e *Engine) Run(ctx context.Context) {
 	}
 }
 
+// Busy returns how many workers are processing an item.
+func (e *Engine) Busy() int { return len(e.slots) }
+
+// Paused reports whether an outage pauses the engine.
+func (e *Engine) Paused() bool {
+	_, paused := e.pausedUntil()
+	return paused
+}
+
 // Drain waits until no worker is running.
 func (e *Engine) Drain() { e.workers.Wait() }
 
@@ -140,6 +156,8 @@ func (e *Engine) Clean(ctx context.Context) {
 		e.log.Error("cleanup", "err", err)
 		return
 	}
+	e.m.ItemsExpired.Add(float64(expired))
+	e.m.ItemsDeleted.WithLabelValues("retention").Add(float64(deleted))
 	if expired > 0 || deleted > 0 {
 		e.log.Info("cleanup", "expired", expired, "deleted", deleted)
 	}
@@ -255,7 +273,13 @@ func (e *Engine) process(ctx context.Context, it *store.Item, st *tickState) {
 		switch {
 		case done:
 			it.State, it.Attempts, it.LastError, it.FinishedAt = store.StateDone, 0, "", now.Unix()
-			e.save(ctx, it, log)
+			if e.save(ctx, it, log) {
+				e.m.ItemsCompleted.WithLabelValues(it.Kind).Inc()
+				e.m.BytesCompleted.Add(float64(max(it.Size, 0)))
+				if it.PendingSince > 0 {
+					e.m.ItemDuration.WithLabelValues(it.Kind).Observe(float64(max(now.Unix()-it.PendingSince, 0)))
+				}
+			}
 			log.Info("done", "name", it.Name)
 			return
 		case waiting:
@@ -277,11 +301,14 @@ func (e *Engine) process(ctx context.Context, it *store.Item, st *tickState) {
 }
 
 // save persists the item even during shutdown: it records work already done
-// at AllDebrid or aria2.
-func (e *Engine) save(ctx context.Context, it *store.Item, log *slog.Logger) {
-	if err := e.store.Save(context.WithoutCancel(ctx), it, e.now().Unix()); err != nil && !errors.Is(err, store.ErrNotFound) {
+// at AllDebrid or aria2. It reports whether the item was written: not when
+// it was deleted, or failed by the cleaner, in the meantime.
+func (e *Engine) save(ctx context.Context, it *store.Item, log *slog.Logger) bool {
+	err := e.store.Save(context.WithoutCancel(ctx), it, e.now().Unix())
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		log.Error("save item", "err", err)
 	}
+	return err == nil
 }
 
 // fail records an error. An outage pauses the engine without costing the
@@ -297,8 +324,10 @@ func (e *Engine) fail(ctx context.Context, it *store.Item, err error, log *slog.
 	}
 	e.healthy() // AllDebrid and aria2 answered; the problem is this item
 	it.Attempts++
+	e.m.ItemErrors.WithLabelValues(string(it.Stage)).Inc()
 	if it.Attempts >= e.cfg.MaxRetries {
 		it.State, it.FinishedAt = store.StateFailed, now.Unix()
+		e.m.ItemsFailed.WithLabelValues(it.Kind, string(it.Stage)).Inc()
 		log.Error("giving up", "attempts", it.Attempts, "err", err)
 	} else {
 		delay := backoff(e.cfg.RetryBaseDelay, it.Attempts)

@@ -16,6 +16,7 @@ import (
 	"github.com/baptistecdr/debridge/internal/auth"
 	"github.com/baptistecdr/debridge/internal/config"
 	"github.com/baptistecdr/debridge/internal/engine"
+	"github.com/baptistecdr/debridge/internal/metrics"
 	"github.com/baptistecdr/debridge/internal/server"
 	"github.com/baptistecdr/debridge/internal/store"
 	"github.com/baptistecdr/debridge/internal/web"
@@ -60,6 +61,7 @@ func run(log *slog.Logger) error {
 		log.Warn("authentication is DISABLED (DEBRIDGE_AUTH_MODE=none): never expose this instance")
 	}
 
+	m := metrics.New()
 	ad := alldebrid.New(cfg.AllDebridKey, alldebrid.WithBaseURL(cfg.AllDebridBaseURL), alldebrid.WithUserAgent("debridge"))
 	eng := engine.New(st, engine.NewDebrid(ad), aria2.New(cfg.Aria2URL, cfg.Aria2Secret), &engine.Settings{
 		PollInterval:    cfg.PollInterval,
@@ -71,7 +73,9 @@ func run(log *slog.Logger) error {
 		RetentionDays:   cfg.RetentionDays,
 		PendingTimeout:  cfg.PendingTimeout,
 		CleanupInterval: cfg.CleanupInterval,
+		Metrics:         m,
 	}, log)
+	m.Register(metrics.Gauges{Version: version, Workers: cfg.Workers, Busy: eng.Busy, Paused: eng.Paused, Store: st})
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -81,18 +85,36 @@ func run(log *slog.Logger) error {
 	info := server.Info{Version: version, MaxRetries: cfg.MaxRetries, RetentionDays: cfg.RetentionDays, PollSeconds: int(cfg.PollInterval.Seconds())}
 	srv := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           server.New(st, eng, authn, info, web.Handler(), log),
+		Handler:           server.New(st, eng, authn, info, m, web.Handler(), log),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       5 * time.Minute, // uploads of up to 64 MB
 		WriteTimeout:      time.Minute,
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    64 << 10,
 	}
-	serveErr := make(chan error, 1)
+	serveErr := make(chan error, 2)
 	go func() {
 		log.Info("listening", "version", version, "addr", cfg.Listen, "auth", cfg.AuthMode, "workers", cfg.Workers, "exclude", cfg.ExcludePatterns)
 		serveErr <- srv.ListenAndServe()
 	}()
+	// The metrics get a listener of their own: unauthenticated, for a scraper
+	// on the host or the Docker network, never published through the proxy.
+	var metricsSrv *http.Server
+	if cfg.MetricsListen != "" {
+		mux := http.NewServeMux()
+		mux.Handle("GET /metrics", m.Handler())
+		metricsSrv = &http.Server{
+			Addr:              cfg.MetricsListen,
+			Handler:           mux,
+			ReadHeaderTimeout: 10 * time.Second,
+			WriteTimeout:      30 * time.Second,
+			MaxHeaderBytes:    16 << 10,
+		}
+		go func() {
+			log.Info("serving metrics", "addr", cfg.MetricsListen)
+			serveErr <- metricsSrv.ListenAndServe()
+		}()
+	}
 
 	select {
 	case err := <-serveErr:
@@ -110,6 +132,9 @@ func run(log *slog.Logger) error {
 	defer cancel()
 	if err := srv.Shutdown(shutdown); err != nil {
 		log.Error("http shutdown", "err", err)
+	}
+	if metricsSrv != nil {
+		_ = metricsSrv.Shutdown(shutdown)
 	}
 	<-engineDone // workers finish their current step before the database closes
 	return nil
