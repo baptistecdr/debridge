@@ -2,6 +2,8 @@ package engine
 
 import (
 	"errors"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -37,8 +39,10 @@ func TestMetricsOfACompletedItem(t *testing.T) {
 	expect(t, "files sent", testutil.ToFloat64(m.FilesSent), 2)
 	expect(t, "upload calls", testutil.ToFloat64(m.Calls.WithLabelValues("alldebrid", "upload_magnets", metrics.ResultOK)), 1)
 	expect(t, "aria2 calls", testutil.ToFloat64(m.Calls.WithLabelValues("aria2", "add_uri", metrics.ResultOK)), 2)
-	if n := testutil.CollectAndCount(m.ItemDuration); n != 1 {
-		t.Errorf("duration series = %d, want 1", n)
+	rec := httptest.NewRecorder()
+	m.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", "/metrics", nil))
+	if !strings.Contains(rec.Body.String(), `debridge_item_duration_seconds_count{kind="magnet"} 1`) {
+		t.Error("the completion time should be observed once, for a magnet")
 	}
 }
 
