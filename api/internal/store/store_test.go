@@ -252,3 +252,36 @@ func TestUpgradeFromVersion1(t *testing.T) {
 		t.Fatalf("after upgrade: %+v %v", due, err)
 	}
 }
+
+func TestStats(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	for i, k := range []string{"a", "b", "c"} {
+		it := Item{Kind: "magnet", Source: k, Key: k}
+		if err := s.Create(ctx, &it, int64(100+i)); err != nil {
+			t.Fatal(err)
+		}
+		if i == 2 { // done, and no longer due
+			it.State, it.Stage, it.FinishedAt = StateDone, StageDispatch, 200
+			if err := s.Save(ctx, &it, 200); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	st, err := s.Stats(ctx, 101)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := st.Items[StateStage{StatePending, StageSubmit}]; n != 2 {
+		t.Errorf("pending/submit = %d, want 2", n)
+	}
+	if n := st.Items[StateStage{StateDone, StageDispatch}]; n != 1 {
+		t.Errorf("done/dispatch = %d, want 1", n)
+	}
+	if st.OldestPending != 100 {
+		t.Errorf("oldest pending = %d, want 100", st.OldestPending)
+	}
+	if st.Due != 2 {
+		t.Errorf("due = %d, want 2", st.Due)
+	}
+}

@@ -16,6 +16,7 @@ import (
 	"github.com/baptistecdr/debridge/internal/auth"
 	"github.com/baptistecdr/debridge/internal/engine"
 	"github.com/baptistecdr/debridge/internal/input"
+	"github.com/baptistecdr/debridge/internal/metrics"
 	"github.com/baptistecdr/debridge/internal/store"
 )
 
@@ -50,14 +51,19 @@ type Server struct {
 	store *store.Store
 	eng   Engine
 	info  Info
+	m     *metrics.Metrics
 	log   *slog.Logger
 	now   func() time.Time
 }
 
 // New returns the HTTP handler. static serves the frontend; it is not
-// authenticated by the app (Cloudflare Access fronts the whole host).
-func New(s *store.Store, eng Engine, a auth.Authenticator, info Info, static http.Handler, log *slog.Logger) http.Handler {
-	srv := &Server{store: s, eng: eng, info: info, log: log, now: time.Now}
+// authenticated by the app (Cloudflare Access fronts the whole host). The
+// metrics are served elsewhere (see metrics.Metrics.Handler); m may be nil.
+func New(s *store.Store, eng Engine, a auth.Authenticator, info Info, m *metrics.Metrics, static http.Handler, log *slog.Logger) http.Handler {
+	if m == nil {
+		m = metrics.New()
+	}
+	srv := &Server{store: s, eng: eng, info: info, m: m, log: log, now: time.Now}
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/me", srv.me)
 	api.HandleFunc("GET /api/status", srv.status)
@@ -188,9 +194,13 @@ func (s *Server) add(w http.ResponseWriter, r *http.Request) {
 			s.internal(w, err)
 			return
 		default:
+			s.m.ItemsAdded.WithLabelValues(it.Kind).Inc()
 			queued = append(queued, it.ID)
 			results = append(results, Result{Name: name, Status: "queued", ID: it.ID})
 		}
+	}
+	for i := range results {
+		s.m.Submissions.WithLabelValues(results[i].Status).Inc()
 	}
 	if len(queued) > 0 {
 		s.log.Info("items added", "user", user(r), "ids", queued)
@@ -269,6 +279,7 @@ func (s *Server) retry(w http.ResponseWriter, r *http.Request) {
 	switch err := s.store.Relaunch(r.Context(), id, s.now().Unix()); {
 	case err == nil:
 		s.log.Info("item relaunched", "user", user(r), "id", id)
+		s.m.ItemsRelaunch.Inc()
 		s.eng.Wake()
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, store.ErrNotFound):
@@ -286,6 +297,7 @@ func (s *Server) retryFailed(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, err)
 		return
 	}
+	s.m.ItemsRelaunch.Add(float64(n))
 	if n > 0 {
 		s.log.Info("failed items relaunched", "user", user(r), "count", n)
 		s.eng.Wake()
@@ -301,6 +313,7 @@ func (s *Server) remove(w http.ResponseWriter, r *http.Request) {
 	switch err := s.store.Delete(r.Context(), id); {
 	case err == nil:
 		s.log.Info("item deleted", "user", user(r), "id", id)
+		s.m.ItemsDeleted.WithLabelValues("user").Inc()
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, http.StatusNotFound, err.Error())

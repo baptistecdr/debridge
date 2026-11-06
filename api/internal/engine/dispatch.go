@@ -77,6 +77,7 @@ func (e *Engine) dispatch(ctx context.Context, it *store.Item) (done, waiting bo
 			return false, false, err
 		}
 		e.log.Info("sent to aria2", "item", it.ID, "file", f.name)
+		e.m.FilesSent.Inc()
 	}
 	return !waiting, waiting, nil
 }

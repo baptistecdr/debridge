@@ -71,9 +71,43 @@ docker compose up -d --build
 | `DEBRIDGE_EXCLUDE` | | Comma-separated globs of torrent file names never sent to aria2, case-insensitive, e.g. `*.nfo,*.txt,Sample*`. Unset, every file is sent |
 | `DEBRIDGE_DB_PATH` | `debridge.db` (`/data/debridge.db` in the image) | SQLite file |
 | `DEBRIDGE_LISTEN` | `:8080` | Listen address |
+| `DEBRIDGE_METRICS_LISTEN` | | Address of the Prometheus metrics endpoint (`/metrics`), e.g. `:9090`. Unset, no metrics are served. See [Metrics](#metrics) |
 | `DEBRIDGE_ALLDEBRID_BASE_URL` | `https://api.alldebrid.com` | For tests or a proxy |
 
 \* required unless `DEBRIDGE_AUTH_MODE=none`.
+
+## Metrics
+
+Set `DEBRIDGE_METRICS_LISTEN` (e.g. `:9090`) to serve `GET /metrics` in the Prometheus text format,
+for Prometheus or Telegraf's `prometheus` input to scrape. It is a listener of its own,
+**unauthenticated**: reach it from the host or the Docker network, never through the public proxy.
+
+| Metric | Type | Labels | Meaning |
+|---|---|---|---|
+| `debridge_items` | gauge | `state`, `stage` | Items in the database, by state and stage |
+| `debridge_items_due` | gauge | | Pending items due now: a backlog that keeps growing means too few workers |
+| `debridge_oldest_pending_seconds` | gauge | | Age of the oldest pending item (0 if none): alert on items stuck at AllDebrid |
+| `debridge_outage` | gauge | | 1 while an AllDebrid or aria2 outage pauses the engine |
+| `debridge_workers`, `debridge_workers_busy` | gauge | | Worker pool size and busy workers |
+| `debridge_store_up` | gauge | | 0 if the database did not answer the scrape |
+| `debridge_build_info` | gauge | `version` | Always 1 |
+| `debridge_submissions_total` | counter | `result` | Submitted entries: `queued`, `duplicate`, `rejected` |
+| `debridge_items_added_total` | counter | `kind` | Items queued: `magnet`, `torrent`, `link` |
+| `debridge_items_completed_total` | counter | `kind` | Items whose files were all sent to aria2 |
+| `debridge_completed_bytes_total` | counter | | Size (as AllDebrid reports it) of the completed items |
+| `debridge_item_duration_seconds` | histogram | `kind` | Queueing (or relaunch) to completion |
+| `debridge_files_sent_total` | counter | | Files handed to aria2 |
+| `debridge_item_errors_total` | counter | `stage` | Errors that cost an item an attempt |
+| `debridge_items_failed_total` | counter | `kind`, `stage` | Items parked as failed (retries exhausted) |
+| `debridge_items_expired_total` | counter | | Items failed by the pending timeout |
+| `debridge_items_relaunched_total` | counter | | Failed items relaunched |
+| `debridge_items_deleted_total` | counter | `reason` | Deleted by a `user` or by the `retention` cleanup |
+| `debridge_outages_total` | counter | | Engine pauses (each backoff step counts) |
+| `debridge_calls_total` | counter | `service`, `op`, `result` | Calls to `alldebrid` / `aria2`; `result` is `ok`, `error` (this item) or `unavailable` (the service) |
+| `debridge_call_duration_seconds` | histogram | `service`, `op` | Duration of those calls |
+
+Plus the standard `go_*` and `process_*` metrics. Counters start at 0 when the process starts: graph
+them as a rate or a non-negative difference, which absorbs restarts.
 
 ## Development
 
