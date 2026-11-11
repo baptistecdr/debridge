@@ -211,6 +211,25 @@ func TestRetryFailed(t *testing.T) {
 	}
 }
 
+func TestRetryWhenTheKeyIsQueuedAgain(t *testing.T) {
+	h, s, eng := setup(t, auth.None{})
+	old := store.Item{Kind: "link", Source: "l", Key: "link:l"}
+	_ = s.Create(context.Background(), &old, 0)
+	old.State, old.FinishedAt = store.StateFailed, 1
+	_ = s.Save(context.Background(), &old, 1)
+	again := store.Item{Kind: "link", Source: "l", Key: "link:l"}
+	_ = s.Create(context.Background(), &again, 2)
+
+	rec := do(t, h, "POST", "/api/items/"+id(old.ID)+"/retry", nil, csrfHdr)
+	if rec.Code != 409 || !strings.Contains(rec.Body.String(), "already queued") {
+		t.Errorf("retry while the key is pending = %d %s, want 409", rec.Code, rec.Body)
+	}
+	rec = do(t, h, "POST", "/api/items/retry-failed", nil, csrfHdr)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"relaunched":0`) || eng.wakes != 0 {
+		t.Errorf("retry-failed = %d %s (wakes %d), want nothing relaunched", rec.Code, rec.Body, eng.wakes)
+	}
+}
+
 func TestMe(t *testing.T) {
 	h, _, _ := setup(t, auth.None{})
 	var me map[string]any

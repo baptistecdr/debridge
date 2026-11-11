@@ -154,6 +154,37 @@ func TestRetriesThenParksAsFailedThenRelaunch(t *testing.T) {
 	}
 }
 
+// Regression: a failed magnet, resubmitted, then "Retry all failed": both
+// items were pending at once and each sent every file to aria2.
+func TestResubmitThenRelaunchAllSendsEachFileOnce(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	e.ad.uploadErr = errors.New("boom")
+	e.ad.upload = ready("Cool")
+	e.ad.files[7] = []alldebrid.FileNode{{N: "a.mkv", L: "L1"}, {N: "b.mkv", L: "L2"}}
+	old := e.add("magnet", "m", "btih:x", nil)
+	e.tick(0)
+	e.tick(11 * time.Second)
+	e.tick(21 * time.Second)
+	if got := e.get(old.ID); got.State != store.StateFailed {
+		t.Fatalf("setup: item should have failed: %+v", got)
+	}
+
+	e.ad.uploadErr = nil
+	e.add("magnet", "m", "btih:x", nil) // resubmitted: the old one is failed
+	if _, err := e.store.RelaunchAll(ctx, e.clock.Unix()); err != nil {
+		t.Fatal(err)
+	}
+	// One worker: a tick processes one item. Give every pending item a turn.
+	for range 3 {
+		e.tick(0)
+	}
+
+	if want := []string{"direct:L1", "direct:L2"}; !reflect.DeepEqual(e.dl.uris(), want) {
+		t.Fatalf("aria2 got %v, want each file exactly once: %v", e.dl.uris(), want)
+	}
+}
+
 func TestPartialFailureNeverDuplicatesDownloads(t *testing.T) {
 	e := newEnv(t)
 	e.ad.upload = ready("Cool")

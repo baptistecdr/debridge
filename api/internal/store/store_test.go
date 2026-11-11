@@ -285,3 +285,119 @@ func TestStats(t *testing.T) {
 		t.Errorf("due = %d, want 2", st.Due)
 	}
 }
+
+// pendingWithKey counts the pending items that share a duplicate key.
+func pendingWithKey(t *testing.T, s *Store, key string) int {
+	t.Helper()
+	items, err := s.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, it := range items {
+		if it.Key == key && it.State == StatePending {
+			n++
+		}
+	}
+	return n
+}
+
+func mustFail(t *testing.T, s *Store, it *Item, now int64) {
+	t.Helper()
+	it.State, it.FinishedAt = StateFailed, now
+	mustSave(t, s, it, now)
+}
+
+// Regression: Create refuses a second pending item with the same key, but a
+// relaunch used to make one, so both items sent every file to aria2.
+func TestRelaunchNeverMakesASecondPendingItemWithTheSameKey(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	old := mustCreate(t, s, Item{Kind: "magnet", Source: "m", Key: "btih:x"}, 1)
+	mustFail(t, s, &old, 2)
+	// Resubmitted while the old one is failed: accepted, as it should be.
+	again := mustCreate(t, s, Item{Kind: "magnet", Source: "m", Key: "btih:x"}, 3)
+
+	err := s.Relaunch(ctx, old.ID, 4)
+	if !errors.Is(err, ErrDuplicate) {
+		t.Errorf("relaunch while item %d is pending with the same key: err = %v, want ErrDuplicate", again.ID, err)
+	}
+	if n := pendingWithKey(t, s, "btih:x"); n != 1 {
+		t.Fatalf("%d pending items with the same key, want 1", n)
+	}
+	if got, _ := s.Get(ctx, old.ID); got.State != StateFailed {
+		t.Errorf("refused relaunch changed the item: %+v", got)
+	}
+}
+
+func TestRelaunchAllNeverMakesASecondPendingItemWithTheSameKey(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+
+	// A failed item whose key is pending again (resubmitted).
+	old := mustCreate(t, s, Item{Kind: "magnet", Source: "m", Key: "btih:x"}, 1)
+	mustFail(t, s, &old, 2)
+	mustCreate(t, s, Item{Kind: "magnet", Source: "m", Key: "btih:x"}, 3)
+
+	// Two failed items with the same key and none pending: one may resume.
+	a := mustCreate(t, s, Item{Kind: "link", Source: "l", Key: "link:l"}, 1)
+	mustFail(t, s, &a, 2)
+	b := mustCreate(t, s, Item{Kind: "link", Source: "l", Key: "link:l"}, 3)
+	mustFail(t, s, &b, 4)
+
+	// An ordinary failed item.
+	c := mustCreate(t, s, Item{Kind: "link", Source: "c", Key: "link:c"}, 1)
+	mustFail(t, s, &c, 2)
+
+	n, err := s.RelaunchAll(ctx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]int{"btih:x": 1, "link:l": 1, "link:c": 1} {
+		if got := pendingWithKey(t, s, key); got != want {
+			t.Errorf("key %s: %d pending items, want %d", key, got, want)
+		}
+	}
+	if n != 2 {
+		t.Errorf("relaunched %d, want 2 (one of link:l, and link:c)", n)
+	}
+}
+
+// A database that already holds two pending items with the same key (made by
+// the old relaunch) must upgrade: the oldest stays pending, the other fails.
+func TestUpgradeResolvesDuplicatePendingItems(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "v2.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, migrations[0]+`;`+migrations[1]+`;
+		insert into items (kind, source, key, next_attempt_at, created_at, updated_at) values
+			('magnet', 'm', 'btih:x', 1, 1, 1),
+			('magnet', 'm', 'btih:x', 2, 2, 2),
+			('link', 'l', 'link:l', 3, 3, 3);
+		pragma user_version = 2;`); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for id, want := range map[int64]State{1: StatePending, 2: StateFailed, 3: StatePending} {
+		got, err := s.Get(ctx, id)
+		if err != nil || got.State != want {
+			t.Errorf("item %d after upgrade: %+v %v, want %s", id, got, err, want)
+		}
+	}
+	if got, _ := s.Get(ctx, 2); got.LastError == "" || got.FinishedAt == 0 {
+		t.Errorf("failed duplicate needs a reason and an end time for the cleaner: %+v", got)
+	}
+	// The database itself now refuses a second pending item with a key.
+	if _, err := s.db.ExecContext(ctx, `update items set state = 'pending' where id = 2`); err == nil {
+		t.Error("unique index missing: a second pending item with the same key was accepted")
+	}
+}

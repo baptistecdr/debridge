@@ -109,6 +109,13 @@ var migrations = []string{
 		delayed_id text    not null,
 		primary key (item_id, file)
 	);`,
+	// 3: at most one pending item per key. A relaunch used to make a second
+	// one, and both sent every file to aria2. Duplicates already there keep
+	// their oldest item; the others are failed, so the user can delete them.
+	`update items set state = 'failed', last_error = 'already queued as another item',
+		finished_at = cast(strftime('%s', 'now') as integer), updated_at = cast(strftime('%s', 'now') as integer)
+	where state = 'pending' and id > (select min(p.id) from items p where p.key = items.key and p.state = 'pending');
+	create unique index items_pending_key on items (key) where state = 'pending';`,
 }
 
 func Open(path string) (*Store, error) {
@@ -273,25 +280,37 @@ func (s *Store) Save(ctx context.Context, it *Item, now int64) error {
 	return affected(res, err)
 }
 
+// relaunch makes failed items pending again, never one whose key is already
+// pending: that item would send every file to aria2 a second time.
 const relaunch = `update items set state = 'pending', attempts = 0, last_error = '',
-	next_attempt_at = ?, finished_at = 0, updated_at = ?, pending_since = ? where state = 'failed'`
+	next_attempt_at = ?, finished_at = 0, updated_at = ?, pending_since = ?
+	where state = 'failed'
+	and not exists (select 1 from items p where p.key = items.key and p.state = 'pending')`
 
 // Relaunch makes a failed item pending again with a fresh retry budget and
-// a fresh pending timeout.
+// a fresh pending timeout. It returns ErrDuplicate if another item with the
+// same key is pending, ErrConflict if the item has not failed.
 func (s *Store) Relaunch(ctx context.Context, id, now int64) error {
 	res, err := s.db.ExecContext(ctx, relaunch+` and id = ?`, now, now, now, id)
 	if err := affected(res, err); !errors.Is(err, ErrNotFound) {
 		return err
 	}
-	if _, err := s.Get(ctx, id); err != nil {
+	it, err := s.Get(ctx, id)
+	if err != nil {
 		return err
+	}
+	if it.State == StateFailed {
+		return ErrDuplicate // the only reason a failed item is not relaunched
 	}
 	return ErrConflict
 }
 
 // RelaunchAll relaunches every failed item and returns how many there were.
+// It skips items whose key is already pending, and of several failed items
+// with the same key relaunches only the newest.
 func (s *Store) RelaunchAll(ctx context.Context, now int64) (int64, error) {
-	res, err := s.db.ExecContext(ctx, relaunch, now, now, now)
+	res, err := s.db.ExecContext(ctx, relaunch+`
+		and id = (select max(f.id) from items f where f.key = items.key and f.state = 'failed')`, now, now, now)
 	if err != nil {
 		return 0, err
 	}
