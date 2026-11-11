@@ -1,5 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>baptistecdr/renovate-config"],
-  "postUpdateOptions": ["gomodTidy"]
+  "extends": [
+    "github>baptistecdr/renovate-config"
+  ]
 }
