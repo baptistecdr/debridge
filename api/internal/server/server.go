@@ -286,6 +286,8 @@ func (s *Server) retry(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, store.ErrConflict):
 		writeErr(w, http.StatusConflict, "only failed items can be relaunched")
+	case errors.Is(err, store.ErrDuplicate):
+		writeErr(w, http.StatusConflict, "already queued as another item")
 	default:
 		s.internal(w, err)
 	}

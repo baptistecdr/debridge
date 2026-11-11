@@ -55,7 +55,9 @@ Debridge sends magnet links, `.torrent` files and hoster URLs to AllDebrid and, 
 
 Writes from the engine only apply while the item is still `pending`, so a worker never overwrites a deletion or a change made by the cleaner. **(tested)**
 
-The schema is versioned with `PRAGMA user_version`; migrations run at startup, and a version-1 database upgrades in place. **(tested)**
+At most one item per `key` is `pending`; a partial unique index enforces it. **(tested)**
+
+The schema is versioned with `PRAGMA user_version`; migrations run at startup, and older databases upgrade in place. Upgrading a database that already holds several pending items with one key keeps the oldest pending and fails the others ("already queued as another item"). **(tested)**
 
 ## 5. Submission
 
@@ -91,7 +93,7 @@ Errors are classified. **(tested)**
 - Reaching `MAX_RETRIES` marks the item `failed` and stops retrying; it stays in the list until the user relaunches or deletes it, or the cleaner removes it. **(tested)**
 - Completing a stage resets `attempts`, so each stage has its own budget.
 - When a magnet is in an AllDebrid error state, Debridge asks AllDebrid to restart it (except on the final attempt). **(tested)**
-- Relaunch (`POST /api/items/{id}/retry`, failed items only; or `POST /api/items/retry-failed` for all of them) sets `pending`, `attempts = 0`, due now, restarts the pending timeout, and keeps the current stage. **(tested)**
+- Relaunch (`POST /api/items/{id}/retry`, failed items only; or `POST /api/items/retry-failed` for all of them) sets `pending`, `attempts = 0`, due now, restarts the pending timeout, and keeps the current stage. An item whose key is already pending again (it was resubmitted) is not relaunched, since both would send every file to aria2; of several failed items with one key, retry-failed relaunches only the newest. **(tested)**
 
 ### 6.3 Cleaner
 
@@ -110,8 +112,8 @@ JSON errors are `{"error": "..."}`.
 | GET | `/api/status` | `{}` when healthy, or `{outage, pausedUntil}` during an outage |
 | GET | `/api/items` | All items, newest first |
 | POST | `/api/items` | Section 5 |
-| POST | `/api/items/retry-failed` | Relaunches every failed item: `{relaunched: n}` |
-| POST | `/api/items/{id}/retry` | 204; 404 unknown; 409 if not failed |
+| POST | `/api/items/retry-failed` | Relaunches every failed item whose key is not pending: `{relaunched: n}` |
+| POST | `/api/items/{id}/retry` | 204; 404 unknown; 409 if not failed or if its key is already pending |
 | DELETE | `/api/items/{id}` | 204; 404 unknown. Does not touch the AllDebrid account |
 
 ## 8. Web UI
