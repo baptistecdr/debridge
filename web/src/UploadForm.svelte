@@ -27,6 +27,7 @@
     e.preventDefault();
     if (!canSubmit) return;
     busy = true;
+    results = []; // so the same outcome twice is announced twice
     try {
       const res = await addItems(links, files);
       results = res.results;
@@ -50,12 +51,8 @@
 <form class="card" onsubmit={submit}>
   <h2>Add downloads</h2>
 
-  <textarea
-    rows="4"
-    placeholder="Paste magnet links or hoster URLs, one per line"
-    bind:value={links}
-    aria-label="Magnet links and URLs"
-  ></textarea>
+  <label for="links">Magnet links or hoster URLs, one per line</label>
+  <textarea id="links" rows="4" placeholder="magnet:?xt=urn:btih:… or https://…" bind:value={links}></textarea>
 
   <div
     class="drop"
@@ -90,24 +87,29 @@
     </ul>
   {/if}
 
-  <div class="row">
-    <button class="primary" disabled={!canSubmit}>{busy ? 'Sending…' : 'Send to AllDebrid'}</button>
-    {#if queued && !problems.length}<span class="ok">{queued} added</span>{/if}
-  </div>
+  <button class="primary" disabled={!canSubmit}>{busy ? 'Sending…' : 'Send to AllDebrid'}</button>
 
-  {#if problems.length}
-    <ul class="problems">
-      {#if queued}<li class="ok">{queued} added</li>{/if}
-      {#each problems as p}
-        <li class:dup={p.status === 'duplicate'}><strong>{p.name}</strong>: {p.error}</li>
-      {/each}
-    </ul>
-  {/if}
+  <!-- Always present, so screen readers announce what was added or refused. -->
+  <div class="results" role="status">
+    {#if problems.length}
+      <ul class="problems">
+        {#if queued}<li class="ok">{queued} added</li>{/if}
+        {#each problems as p}
+          <li class:dup={p.status === 'duplicate'}><strong>{p.name}</strong>: {p.error}</li>
+        {/each}
+      </ul>
+    {:else if queued}
+      <span class="ok">{queued} added</span>
+    {/if}
+  </div>
 </form>
 
 <style>
   .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 1rem; display: grid; gap: 0.75rem; }
   h2 { margin: 0; font-size: 1.05rem; }
+  label { margin-bottom: -0.5rem; }
+  .primary { justify-self: start; }
+  .results:empty { display: none; }
   .drop {
     border: 2px dashed var(--border);
     border-radius: 10px;
@@ -122,7 +124,6 @@
   .files li { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; background: var(--bg); border-radius: 6px; padding: 0.2rem 0.3rem 0.2rem 0.6rem; }
   .fname { overflow-wrap: anywhere; }
   .link { border: 0; background: none; padding: 0.2rem 0.5rem; color: var(--muted); }
-  .row { display: flex; align-items: center; gap: 0.75rem; }
   .ok { color: var(--ok); font-size: 0.9rem; }
   .problems li { color: var(--danger); overflow-wrap: anywhere; }
   .problems li.dup { color: var(--warn); }
