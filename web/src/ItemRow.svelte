@@ -1,7 +1,11 @@
 <script>
   let { item, info, now, onretry, ondelete } = $props();
 
-  const KIND = { magnet: '🧲', torrent: '📄', link: '🔗' };
+  const KIND = {
+    magnet: { icon: '🧲', label: 'Magnet' },
+    torrent: { icon: '📄', label: 'Torrent file' },
+    link: { icon: '🔗', label: 'Hoster link' },
+  };
 
   function eta(ts) {
     const s = ts - now;
@@ -26,15 +30,16 @@
     return { cls: 'run', label: 'Queued' };
   });
 
+  const name = $derived(item.name || item.source);
   const showProgress = $derived(item.state === 'pending' && item.stage === 'wait' && item.progress > 0);
   // Rounded down, so it never reads 100% while AllDebrid is still working.
   const percent = $derived(Math.floor(item.progress));
 </script>
 
-<article class={status.cls}>
+<article class={status.cls} data-id={item.id}>
   <div class="head">
-    <span class="kind" title={item.kind}>{KIND[item.kind]}</span>
-    <strong class="name" title={item.source}>{item.name || item.source}</strong>
+    <span class="kind" role="img" aria-label={KIND[item.kind]?.label} title={KIND[item.kind]?.label}>{KIND[item.kind]?.icon}</span>
+    <strong class="name" title={item.source}>{name}</strong>
     <span class="badge {status.cls}">{status.label}</span>
   </div>
 
@@ -46,7 +51,7 @@
   </div>
 
   {#if showProgress}
-    <div class="bar" role="progressbar" aria-valuenow={percent} aria-valuemin="0" aria-valuemax="100">
+    <div class="bar" role="progressbar" aria-label={`AllDebrid progress of ${name}`} aria-valuenow={percent} aria-valuemin="0" aria-valuemax="100">
       <div style:width="{item.progress}%"></div>
     </div>
   {/if}
@@ -65,8 +70,8 @@
   {/if}
 
   <div class="actions">
-    {#if item.state === 'failed'}<button onclick={() => onretry(item)}>Retry</button>{/if}
-    <button class="danger" onclick={() => ondelete(item)}>Delete</button>
+    {#if item.state === 'failed'}<button aria-label={`Retry ${name}`} onclick={() => onretry(item)}>Retry</button>{/if}
+    <button class="danger" aria-label={`Delete ${name}`} onclick={() => ondelete(item)}>Delete</button>
   </div>
 </article>
 
