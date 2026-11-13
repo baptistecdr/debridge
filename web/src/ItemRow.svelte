@@ -27,6 +27,8 @@
   });
 
   const showProgress = $derived(item.state === 'pending' && item.stage === 'wait' && item.progress > 0);
+  // Rounded down, so it never reads 100% while AllDebrid is still working.
+  const percent = $derived(Math.floor(item.progress));
 </script>
 
 <article class={status.cls}>
@@ -37,13 +39,14 @@
   </div>
 
   <div class="meta">
+    {#if showProgress}<span class="percent">{percent}%</span>{/if}
     {#if item.size}<span>{fmtBytes(item.size)}</span>{/if}
     {#if item.filesTotal}<span>{item.filesSent}/{item.filesTotal} files</span>{/if}
     {#if item.state === 'pending' && item.stage === 'wait'}<span>next check in {eta(item.nextAttemptAt)}</span>{/if}
   </div>
 
   {#if showProgress}
-    <div class="bar" role="progressbar" aria-valuenow={Math.round(item.progress)} aria-valuemin="0" aria-valuemax="100">
+    <div class="bar" role="progressbar" aria-valuenow={percent} aria-valuemin="0" aria-valuemax="100">
       <div style:width="{item.progress}%"></div>
     </div>
   {/if}
@@ -77,6 +80,7 @@
   .badge.bad { background: var(--danger-soft); color: var(--danger); }
   .badge.run { background: var(--accent-soft); color: var(--accent); }
   .meta { display: flex; gap: 0.9rem; color: var(--muted); font-size: 0.85rem; }
+  .percent { color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
   .bar { height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
   .bar div { height: 100%; background: var(--accent); transition: width 0.4s; }
   .error { margin: 0; color: var(--danger); font-size: 0.9rem; overflow-wrap: anywhere; }
