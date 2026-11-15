@@ -12,7 +12,7 @@ Debridge sends magnet links, `.torrent` files and hoster URLs to AllDebrid and, 
 |---|---|---|
 | API + engine | Go, one binary | HTTP API, auth, background engine, cleaner |
 | Store | SQLite | Items and per-file send records |
-| Web UI | Svelte, embedded in the binary | Submit, list, retry, delete |
+| Web UI | Svelte, embedded in the binary | Submit, list, retry, resend, delete |
 | AllDebrid | `open-alldebrid` Go SDK | Magnet upload/status/files, link unlock |
 | aria2 | JSON-RPC (`aria2.addUri`) | Downloads |
 | Cloudflare Access | In front of the host | Login |
@@ -25,7 +25,7 @@ Debridge sends magnet links, `.torrent` files and hoster URLs to AllDebrid and, 
 - State-changing requests (anything but GET/HEAD/OPTIONS) require `X-Requested-With: debridge`, else 403. **(tested)**
 - `/healthz` and the static UI are served without app-level auth (they expose nothing).
 - Every response sets `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`, plus `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin`. API responses are `Cache-Control: no-store`. **(tested)**
-- Adding, relaunching (one or all) and deleting items is logged with the user's identity.
+- Adding, relaunching (one or all), resending and deleting items is logged with the user's identity.
 - HTTP timeouts: 10 s for headers, 5 min to read a request, 1 min to write a response, 2 min idle; headers ≤ 64 KB.
 - `DEBRIDGE_AUTH_MODE=none` disables auth for local development and logs a warning. The default mode refuses to start without `DEBRIDGE_CF_TEAM_DOMAIN` and `DEBRIDGE_CF_AUD`.
 - Torrent file contents are never returned by the API. **(tested)**
@@ -94,6 +94,7 @@ Errors are classified. **(tested)**
 - Completing a stage resets `attempts`, so each stage has its own budget.
 - When a magnet is in an AllDebrid error state, Debridge asks AllDebrid to restart it (except on the final attempt). **(tested)**
 - Relaunch (`POST /api/items/{id}/retry`, failed items only; or `POST /api/items/retry-failed` for all of them) sets `pending`, `attempts = 0`, due now, restarts the pending timeout, and keeps the current stage. An item whose key is already pending again (it was resubmitted) is not relaunched, since both would send every file to aria2; of several failed items with one key, retry-failed relaunches only the newest. **(tested)**
+- Resend (`POST /api/items/{id}/resend`, done items only) sends the item's files to aria2 again with fresh links: it sets `pending`, `attempts = 0`, due now, restarts the pending timeout, and forgets `sent_files` and `file_delays`. Magnets and hoster links restart at **submit** (uploaded or unlocked again); a torrent item restarts at **wait** on its existing magnet, since its `.torrent` file was dropped, and fails if AllDebrid no longer has it. Like a relaunch, it is refused while the key is pending as another item. **(tested)**
 
 ### 6.3 Cleaner
 
@@ -114,12 +115,13 @@ JSON errors are `{"error": "..."}`.
 | POST | `/api/items` | Section 5 |
 | POST | `/api/items/retry-failed` | Relaunches every failed item whose key is not pending: `{relaunched: n}` |
 | POST | `/api/items/{id}/retry` | 204; 404 unknown; 409 if not failed or if its key is already pending |
+| POST | `/api/items/{id}/resend` | 204; 404 unknown; 409 if not done or if its key is already pending |
 | DELETE | `/api/items/{id}` | 204; 404 unknown. Does not touch the AllDebrid account |
 
 ## 8. Web UI
 
 - **Add downloads**: textarea for links; drop zone / file picker for `.torrent`, `.magnet`, `.txt`, `.list` files (multiple); per-entry feedback for rejected and duplicate entries.
-- **List**: filter tabs (All / In progress / Done / Failed with counts), refreshed every 3 s. Each row shows kind, name, state badge, size, files sent/total, a progress bar while AllDebrid works, the last error with attempt count and next retry time, and **Retry** (failed items only) and **Delete** buttons.
+- **List**: filter tabs (All / In progress / Done / Failed with counts), refreshed every 3 s. Each row shows kind, name, state badge, size, files sent/total, a progress bar while AllDebrid works, the last error with attempt count and next retry time, **Retry** (failed items only), **Resend** (done items only) and **Delete** buttons.
 - **Retry all failed (n)** appears next to the filters when items have failed.
 - During an outage a banner shows the cause and when processing resumes; affected rows say they are paused and no retry was used.
 - If the Cloudflare session expires, API calls fail and a banner offers a reload.

@@ -1,5 +1,5 @@
 <script>
-  let { item, info, now, onretry, ondelete } = $props();
+  let { item, info, now, onretry, onresend, ondelete } = $props();
 
   const KIND = {
     magnet: { icon: '🧲', label: 'Magnet' },
@@ -71,6 +71,7 @@
 
   <div class="actions">
     {#if item.state === 'failed'}<button aria-label={`Retry ${name}`} onclick={() => onretry(item)}>Retry</button>{/if}
+    {#if item.state === 'done'}<button aria-label={`Resend ${name} to aria2`} title="Send the files to aria2 again" onclick={() => onresend(item)}>Resend</button>{/if}
     <button class="danger" aria-label={`Delete ${name}`} onclick={() => ondelete(item)}>Delete</button>
   </div>
 </article>

@@ -71,6 +71,7 @@ func New(s *store.Store, eng Engine, a auth.Authenticator, info Info, m *metrics
 	api.HandleFunc("POST /api/items", srv.add)
 	api.HandleFunc("POST /api/items/retry-failed", srv.retryFailed)
 	api.HandleFunc("POST /api/items/{id}/retry", srv.retry)
+	api.HandleFunc("POST /api/items/{id}/resend", srv.resend)
 	api.HandleFunc("DELETE /api/items/{id}", srv.remove)
 
 	mux := http.NewServeMux()
@@ -286,6 +287,28 @@ func (s *Server) retry(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, store.ErrConflict):
 		writeErr(w, http.StatusConflict, "only failed items can be relaunched")
+	case errors.Is(err, store.ErrDuplicate):
+		writeErr(w, http.StatusConflict, "already queued as another item")
+	default:
+		s.internal(w, err)
+	}
+}
+
+func (s *Server) resend(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	switch err := s.store.Resend(r.Context(), id, s.now().Unix()); {
+	case err == nil:
+		s.log.Info("item resent", "user", user(r), "id", id)
+		s.m.ItemsResent.Inc()
+		s.eng.Wake()
+		w.WriteHeader(http.StatusNoContent)
+	case errors.Is(err, store.ErrNotFound):
+		writeErr(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, store.ErrConflict):
+		writeErr(w, http.StatusConflict, "only done items can be resent")
 	case errors.Is(err, store.ErrDuplicate):
 		writeErr(w, http.StatusConflict, "already queued as another item")
 	default:

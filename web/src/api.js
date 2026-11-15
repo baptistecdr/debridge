@@ -34,6 +34,7 @@ export const me = () => request('GET', '/me');
 export const status = () => request('GET', '/status');
 export const listItems = () => request('GET', '/items');
 export const retryItem = (id) => request('POST', `/items/${id}/retry`);
+export const resendItem = (id) => request('POST', `/items/${id}/resend`);
 export const retryFailed = () => request('POST', '/items/retry-failed');
 export const deleteItem = (id) => request('DELETE', `/items/${id}`);
 

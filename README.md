@@ -19,6 +19,7 @@ Cloudflare Access. It replaces
 - Not ready yet? Stored in the database and polled until it is.
 - Errors are retried with backoff; after a few failures the item stays in the list, parked, until you relaunch it (one by one, or all at once).
 - If AllDebrid or aria2 is down (or the API key is wrong), everything pauses instead: no item loses a retry, and the UI shows why.
+- Finished an item but lost the download? **Resend** sends its files to aria2 again with fresh links.
 - Old finished and failed items are cleaned up automatically.
 
 Built on the [open-alldebrid](https://github.com/pierre-emmanuelJ/open-alldebrid) Go SDK.
@@ -29,7 +30,7 @@ Built on the [open-alldebrid](https://github.com/pierre-emmanuelJ/open-alldebrid
 
 Debridge has no password of its own. Put it behind [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/policies/access/): Cloudflare does the sign-in (SSO, one-time PIN, …) and sends every request with a signed JWT. **Debridge verifies that JWT itself** (signature, issuer, audience, expiry) on every `/api` call, so a request that bypasses Cloudflare is rejected.
 
-State-changing calls also require an `X-Requested-With: debridge` header (CSRF guard). Every response carries a strict Content-Security-Policy (`frame-ancestors 'none'`, own scripts and styles only), `X-Frame-Options: DENY`, `nosniff` and `Referrer-Policy: no-referrer`. Adding, relaunching and deleting items is logged with the user's email.
+State-changing calls also require an `X-Requested-With: debridge` header (CSRF guard). Every response carries a strict Content-Security-Policy (`frame-ancestors 'none'`, own scripts and styles only), `X-Frame-Options: DENY`, `nosniff` and `Referrer-Policy: no-referrer`. Adding, relaunching, resending and deleting items is logged with the user's email.
 
 ### Cloudflare setup
 
@@ -101,6 +102,7 @@ for Prometheus or Telegraf's `prometheus` input to scrape. It is a listener of i
 | `debridge_items_failed_total` | counter | `kind`, `stage` | Items parked as failed (retries exhausted) |
 | `debridge_items_expired_total` | counter | | Items failed by the pending timeout |
 | `debridge_items_relaunched_total` | counter | | Failed items relaunched |
+| `debridge_items_resent_total` | counter | | Done items sent to aria2 again |
 | `debridge_items_deleted_total` | counter | `reason` | Deleted by a `user` or by the `retention` cleanup |
 | `debridge_outages_total` | counter | | Engine pauses (each backoff step counts) |
 | `debridge_calls_total` | counter | `service`, `op`, `result` | Calls to `alldebrid` / `aria2`; `result` is `ok`, `error` (this item) or `unavailable` (the service) |
