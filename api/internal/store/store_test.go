@@ -401,3 +401,85 @@ func TestUpgradeResolvesDuplicatePendingItems(t *testing.T) {
 		t.Error("unique index missing: a second pending item with the same key was accepted")
 	}
 }
+
+// mustFinish takes an item through AllDebrid and aria2 the way the engine
+// does: a magnet ID, a delayed file, one file sent, then done.
+func mustFinish(t *testing.T, s *Store, it *Item, now int64) {
+	t.Helper()
+	ctx := context.Background()
+	it.Stage, it.MagnetID, it.DelayedID = StageDispatch, 42, "d"
+	it.ADStatus, it.ADStatusCode, it.Progress, it.FilesTotal = "Ready", 4, 100, 2
+	if err := s.MarkSent(ctx, it.ID, "a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetDelay(ctx, it.ID, "b", "d1"); err != nil {
+		t.Fatal(err)
+	}
+	it.State, it.Attempts, it.LastError, it.FinishedAt = StateDone, 2, "old", now
+	mustSave(t, s, it, now)
+}
+
+func TestResend(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		kind     string
+		stage    Stage
+		magnetID int64
+	}{
+		{"magnet", StageSubmit, 0}, // uploaded again: AllDebrid may have dropped it
+		{"link", StageSubmit, 0},   // unlocked again: the old link has expired
+		{"torrent", StageWait, 42}, // the .torrent file is gone: reuse the magnet
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			s := open(t)
+			it := mustCreate(t, s, Item{Kind: tc.kind, Source: "s", Key: "k"}, 1)
+			if err := s.Resend(ctx, it.ID, 5); !errors.Is(err, ErrConflict) {
+				t.Fatalf("resend pending: %v", err)
+			}
+			mustFinish(t, s, &it, 10)
+
+			if err := s.Resend(ctx, it.ID, 20); err != nil {
+				t.Fatal(err)
+			}
+			got, _ := s.Get(ctx, it.ID)
+			if got.State != StatePending || got.Stage != tc.stage || got.MagnetID != tc.magnetID || got.DelayedID != "" ||
+				got.Attempts != 0 || got.LastError != "" || got.ADStatus != "" || got.Progress != 0 ||
+				got.NextAttemptAt != 20 || got.FinishedAt != 0 || got.PendingSince != 20 || got.FilesSent != 0 {
+				t.Fatalf("after resend: %+v", got)
+			}
+			if sent, _ := s.SentFiles(ctx, it.ID); len(sent) != 0 {
+				t.Errorf("sent files kept: %v", sent)
+			}
+			if d, _ := s.Delays(ctx, it.ID); len(d) != 0 {
+				t.Errorf("delays kept: %v", d)
+			}
+		})
+	}
+}
+
+func TestResendRefusals(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	if err := s.Resend(ctx, 999, 5); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("resend unknown: %v", err)
+	}
+	failed := mustCreate(t, s, Item{Kind: "link", Source: "f", Key: "f"}, 1)
+	mustFail(t, s, &failed, 2)
+	if err := s.Resend(ctx, failed.ID, 5); !errors.Is(err, ErrConflict) {
+		t.Fatalf("resend failed item: %v", err)
+	}
+
+	old := mustCreate(t, s, Item{Kind: "magnet", Source: "m", Key: "btih:x"}, 1)
+	mustFinish(t, s, &old, 2)
+	mustCreate(t, s, Item{Kind: "magnet", Source: "m", Key: "btih:x"}, 3)
+	if err := s.Resend(ctx, old.ID, 4); !errors.Is(err, ErrDuplicate) {
+		t.Fatalf("resend while the key is pending: %v", err)
+	}
+	if n := pendingWithKey(t, s, "btih:x"); n != 1 {
+		t.Fatalf("%d pending items with the same key, want 1", n)
+	}
+	got, _ := s.Get(ctx, old.ID)
+	if got.State != StateDone || got.FilesSent != 1 {
+		t.Errorf("refused resend changed the item: %+v", got)
+	}
+}

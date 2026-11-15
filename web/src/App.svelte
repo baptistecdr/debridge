@@ -146,6 +146,7 @@
         info={user ?? { maxRetries: 0 }}
         {now}
         onretry={(i) => act(api.retryItem, i)}
+        onresend={(i) => act(api.resendItem, i)}
         ondelete={(i) => act(api.deleteItem, i)}
       />
     {/each}

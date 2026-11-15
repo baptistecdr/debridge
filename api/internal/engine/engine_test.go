@@ -48,6 +48,42 @@ func TestCachedMagnetGoesStraightToAria2(t *testing.T) {
 	}
 }
 
+func TestResendSendsEveryFileAgain(t *testing.T) {
+	e := newEnv(t)
+	e.ad.upload = ready("Cool")
+	e.ad.files[7] = tree()
+	mag := e.add("magnet", "magnet:?xt=urn:btih:x", "k", nil)
+	tor := e.add("torrent", "linux.torrent", "t", []byte("d4:infod4:name1:aee"))
+	e.tick(0)
+	e.tick(time.Minute) // one worker: the torrent comes second
+	if e.get(mag.ID).State != store.StateDone || e.get(tor.ID).State != store.StateDone || len(e.dl.uris()) != 4 {
+		t.Fatalf("first run: %+v %+v, aria2 got %v", e.get(mag.ID), e.get(tor.ID), e.dl.uris())
+	}
+
+	ctx := context.Background()
+	for _, id := range []int64{mag.ID, tor.ID} {
+		if err := e.store.Resend(ctx, id, e.clock.Unix()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The torrent's file is gone: it reuses its magnet, which AllDebrid lists.
+	e.ad.magnets[7] = alldebrid.Magnet{ID: 7, Status: "Ready", StatusCode: 4, Size: 100}
+	e.tick(time.Minute)
+	e.tick(time.Minute)
+
+	for _, id := range []int64{mag.ID, tor.ID} {
+		if got := e.get(id); got.State != store.StateDone || got.FilesSent != 2 {
+			t.Fatalf("after resend: %+v", got)
+		}
+	}
+	if len(e.ad.uploads) != 3 || len(e.ad.torrentNames) != 1 { // uploads counts the torrent too
+		t.Errorf("uploads: %v, torrents: %v; want the magnet uploaded again, the torrent not", e.ad.uploads, e.ad.torrentNames)
+	}
+	if n := len(e.dl.uris()); n != 8 {
+		t.Errorf("aria2 got %d downloads, want every file twice (8)", n)
+	}
+}
+
 // Found against the real AllDebrid: a torrent whose tree is one folder named
 // after the torrent must not end up as <dir>/Name/Name.
 func TestSingleRootFolderIsNotWrappedTwice(t *testing.T) {

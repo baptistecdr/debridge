@@ -65,6 +65,7 @@ type Metrics struct {
 	ItemsFailed    *prometheus.CounterVec // kind, stage: retries exhausted
 	ItemsExpired   prometheus.Counter     // pending for too long
 	ItemsRelaunch  prometheus.Counter
+	ItemsResent    prometheus.Counter
 	ItemsDeleted   *prometheus.CounterVec // reason: user | retention
 	ItemErrors     *prometheus.CounterVec // stage: errors that will be retried, or that exhausted the retries
 	ItemDuration   *prometheus.HistogramVec
@@ -104,6 +105,10 @@ func New() *Metrics {
 			Namespace: namespace, Name: "items_relaunched_total",
 			Help: "Failed items relaunched by a user.",
 		}),
+		ItemsResent: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: namespace, Name: "items_resent_total",
+			Help: "Done items sent to aria2 again by a user.",
+		}),
 		ItemsDeleted: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: namespace, Name: "items_deleted_total",
 			Help: "Items deleted, by a user or by the retention cleanup.",
@@ -140,7 +145,7 @@ func New() *Metrics {
 		}, []string{"service", "op"}),
 	}
 	m.reg.MustRegister(
-		m.Submissions, m.ItemsAdded, m.ItemsCompleted, m.ItemsFailed, m.ItemsExpired, m.ItemsRelaunch,
+		m.Submissions, m.ItemsAdded, m.ItemsCompleted, m.ItemsFailed, m.ItemsExpired, m.ItemsRelaunch, m.ItemsResent,
 		m.ItemsDeleted, m.ItemErrors, m.ItemDuration, m.BytesCompleted, m.FilesSent, m.Outages,
 		m.Calls, m.CallDuration,
 		collectors.NewGoCollector(),

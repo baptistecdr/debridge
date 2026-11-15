@@ -305,6 +305,49 @@ func (s *Store) Relaunch(ctx context.Context, id, now int64) error {
 	return ErrConflict
 }
 
+// Resend makes a done item pending again, so its files reach aria2 a second
+// time with fresh links: the old ones have expired. Magnets and hoster links
+// go back to AllDebrid from the start; a torrent item waits on its existing
+// AllDebrid magnet, as its .torrent file was dropped after the upload. It
+// returns ErrDuplicate if another item with the same key is pending,
+// ErrConflict if the item is not done.
+func (s *Store) Resend(ctx context.Context, id, now int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	res, err := tx.ExecContext(ctx, `update items set state = 'pending',
+		stage = case when kind = 'torrent' then 'wait' else 'submit' end,
+		magnet_id = case when kind = 'torrent' then magnet_id else 0 end,
+		delayed_id = '', attempts = 0, last_error = '', ad_status = '', ad_status_code = 0, progress = 0,
+		next_attempt_at = ?, finished_at = 0, updated_at = ?, pending_since = ?
+		where id = ? and state = 'done'
+		and not exists (select 1 from items p where p.key = items.key and p.state = 'pending')`, now, now, now, id)
+	if err := affected(res, err); errors.Is(err, ErrNotFound) {
+		var state State
+		switch err := tx.QueryRowContext(ctx, `select state from items where id = ?`, id).Scan(&state); {
+		case errors.Is(err, sql.ErrNoRows):
+			return ErrNotFound
+		case err != nil:
+			return err
+		case state == StateDone:
+			return ErrDuplicate // the only reason a done item is not resent
+		}
+		return ErrConflict
+	} else if err != nil {
+		return err
+	}
+	// Forget what was sent, or every file would be skipped as already sent.
+	for _, q := range []string{`delete from sent_files where item_id = ?`, `delete from file_delays where item_id = ?`} {
+		if _, err := tx.ExecContext(ctx, q, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // RelaunchAll relaunches every failed item and returns how many there were.
 // It skips items whose key is already pending, and of several failed items
 // with the same key relaunches only the newest.

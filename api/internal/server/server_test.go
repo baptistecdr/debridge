@@ -230,6 +230,35 @@ func TestRetryWhenTheKeyIsQueuedAgain(t *testing.T) {
 	}
 }
 
+func TestResend(t *testing.T) {
+	h, s, eng := setup(t, auth.None{})
+	it := store.Item{Kind: "link", Source: "l", Key: "link:l"}
+	_ = s.Create(context.Background(), &it, 0)
+
+	if rec := do(t, h, "POST", "/api/items/"+id(it.ID)+"/resend", nil, csrfHdr); rec.Code != 409 {
+		t.Errorf("resend on a pending item = %d, want 409", rec.Code)
+	}
+	if rec := do(t, h, "POST", "/api/items/"+id(it.ID)+"/resend", nil, nil); rec.Code != 403 {
+		t.Errorf("resend without the CSRF header = %d, want 403", rec.Code)
+	}
+	it.State, it.FinishedAt = store.StateDone, 1
+	_ = s.Save(context.Background(), &it, 1)
+	_ = s.MarkSent(context.Background(), it.ID, "l")
+
+	if rec := do(t, h, "POST", "/api/items/"+id(it.ID)+"/resend", nil, csrfHdr); rec.Code != 204 {
+		t.Fatalf("resend on a done item = %d %s, want 204", rec.Code, rec.Body)
+	}
+	if got, _ := s.Get(context.Background(), it.ID); got.State != store.StatePending || got.FilesSent != 0 {
+		t.Errorf("after resend: %+v", got)
+	}
+	if eng.wakes != 1 {
+		t.Errorf("engine woken %d times, want 1", eng.wakes)
+	}
+	if rec := do(t, h, "POST", "/api/items/999/resend", nil, csrfHdr); rec.Code != 404 {
+		t.Errorf("resend unknown = %d", rec.Code)
+	}
+}
+
 func TestMe(t *testing.T) {
 	h, _, _ := setup(t, auth.None{})
 	var me map[string]any
