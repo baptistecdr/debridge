@@ -25,4 +25,6 @@ COPY --from=api --chown=65532:65532 /data /data
 ENV DEBRIDGE_DB_PATH=/data/debridge.db
 VOLUME /data
 EXPOSE 8080
+# Distroless has no shell or curl: the binary probes its own GET /healthz.
+HEALTHCHECK --interval=1m --timeout=10s --start-period=1m --retries=3 CMD ["/debridge", "healthcheck"]
 ENTRYPOINT ["/debridge"]
