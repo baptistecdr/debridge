@@ -27,6 +27,20 @@ var version = "dev"
 
 func main() {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	// Any argument is a command: never start a second server by mistake.
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "healthcheck":
+			if err := healthcheck(context.Background()); err != nil {
+				log.Error("unhealthy", "err", err)
+				os.Exit(1)
+			}
+			return
+		default:
+			log.Error("unknown command (the only one is healthcheck)", "command", os.Args[1])
+			os.Exit(2)
+		}
+	}
 	if err := run(log); err != nil {
 		log.Error("fatal", "err", err)
 		os.Exit(1)

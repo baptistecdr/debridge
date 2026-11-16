@@ -77,6 +77,21 @@ docker compose up -d --build
 
 \* required unless `DEBRIDGE_AUTH_MODE=none`.
 
+## Health check
+
+`GET /healthz` answers `200` while the database is reachable. The image is distroless (no shell,
+no curl), so the binary probes itself: `debridge healthcheck` calls `/healthz` on the address of
+`DEBRIDGE_LISTEN` (a wildcard host is reached on the loopback) and exits `0` when it is healthy,
+`1` otherwise. It starts nothing and needs no other variable. The image declares it as its Docker
+`HEALTHCHECK`; to set it yourself (Compose, Terraform):
+
+```yaml
+healthcheck:
+  test: ["CMD", "/debridge", "healthcheck"]
+```
+
+Any other argument is rejected (exit `2`) rather than starting a second server.
+
 ## Metrics
 
 Set `DEBRIDGE_METRICS_LISTEN` (e.g. `:9090`) to serve `GET /metrics` in the Prometheus text format,
