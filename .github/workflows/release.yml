@@ -57,7 +57,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          platforms: linux/amd64 # Verre
+          platforms: linux/amd64
           push: true
           build-args: VERSION=${{ steps.version.outputs.version }}
           tags: |
@@ -78,5 +78,5 @@ jobs:
           git push --atomic origin HEAD:main "v${VERSION}"
           image="ghcr.io/${GITHUB_REPOSITORY}:${VERSION}@${DIGEST}"
           gh release create "v${VERSION}" --title "v${VERSION}" --generate-notes \
-            --notes "Image (version and digest, for verre-dockers): \`${image}\`"
+            --notes "Image (version and digest): \`${image}\`"
           echo "### Released v${VERSION}: \`${image}\`" >> "$GITHUB_STEP_SUMMARY"
