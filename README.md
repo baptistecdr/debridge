@@ -55,38 +55,14 @@ One container: Go API, SQLite and the embedded Svelte UI. Authentication is dele
 With `DEBRIDGE_AUTH_MODE=none`, Debridge has **no authentication**: anyone who reaches it can use your
 AllDebrid account. Publish it on `127.0.0.1` only, or put it behind your own authenticating reverse proxy.
 
-1. Next to `docker-compose.yml`, create `compose.local.yml`:
-   ```yaml
-   services:
-     debridge:
-       build: .
-       restart: unless-stopped
-       ports:
-         - 127.0.0.1:8080:8080
-       environment:
-         DEBRIDGE_AUTH_MODE: none
-         DEBRIDGE_ALLDEBRID_API_KEY: ${ALLDEBRID_API_KEY:?set ALLDEBRID_API_KEY in .env}
-         DEBRIDGE_ARIA2_URL: http://aria2:6800/jsonrpc
-         DEBRIDGE_ARIA2_SECRET: ${ARIA2_RPC_SECRET:?set ARIA2_RPC_SECRET in .env}
-         DEBRIDGE_ARIA2_DIR: /downloads
-       volumes:
-         - debridge-data:/data
-       depends_on:
-         - aria2
+[compose.local.yml](compose.local.yml) runs Debridge and aria2, with Debridge on `127.0.0.1:8080`.
 
-     aria2:
-       image: p3terx/aria2-pro:202209060423
-       restart: unless-stopped
-       environment:
-         RPC_SECRET: ${ARIA2_RPC_SECRET:?set ARIA2_RPC_SECRET in .env}
-       volumes:
-         - ./downloads:/downloads
-
-   volumes:
-     debridge-data:
+1. Create `.env` next to it:
+   ```shell
+   ALLDEBRID_API_KEY=...
+   ARIA2_RPC_SECRET=...
    ```
-2. Create `.env` with `ALLDEBRID_API_KEY=...` and `ARIA2_RPC_SECRET=...`.
-3. Start, then open http://localhost:8080:
+2. Start, then open http://localhost:8080:
    ```shell
    docker compose -f compose.local.yml up -d --build
    ```
