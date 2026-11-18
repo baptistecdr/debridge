@@ -25,9 +25,11 @@
 * Prometheus metrics.
 
 One container: Go API, SQLite and the embedded Svelte UI. Authentication is delegated to
-[Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/policies/access/).
+[Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/policies/access/), or disabled.
 
 ## Quick start
+
+### With Cloudflare (recommended)
 
 [docker-compose.yml](docker-compose.yml) runs Debridge, aria2 and a Cloudflare tunnel; no port is published.
 
@@ -48,6 +50,47 @@ One container: Go API, SQLite and the embedded Svelte UI. Authentication is dele
    docker compose up -d --build
    ```
 
+### Without Cloudflare
+
+With `DEBRIDGE_AUTH_MODE=none`, Debridge has **no authentication**: anyone who reaches it can use your
+AllDebrid account. Publish it on `127.0.0.1` only, or put it behind your own authenticating reverse proxy.
+
+1. Next to `docker-compose.yml`, create `compose.local.yml`:
+   ```yaml
+   services:
+     debridge:
+       build: .
+       restart: unless-stopped
+       ports:
+         - 127.0.0.1:8080:8080
+       environment:
+         DEBRIDGE_AUTH_MODE: none
+         DEBRIDGE_ALLDEBRID_API_KEY: ${ALLDEBRID_API_KEY:?set ALLDEBRID_API_KEY in .env}
+         DEBRIDGE_ARIA2_URL: http://aria2:6800/jsonrpc
+         DEBRIDGE_ARIA2_SECRET: ${ARIA2_RPC_SECRET:?set ARIA2_RPC_SECRET in .env}
+         DEBRIDGE_ARIA2_DIR: /downloads
+       volumes:
+         - debridge-data:/data
+       depends_on:
+         - aria2
+
+     aria2:
+       image: p3terx/aria2-pro:202209060423
+       restart: unless-stopped
+       environment:
+         RPC_SECRET: ${ARIA2_RPC_SECRET:?set ARIA2_RPC_SECRET in .env}
+       volumes:
+         - ./downloads:/downloads
+
+   volumes:
+     debridge-data:
+   ```
+2. Create `.env` with `ALLDEBRID_API_KEY=...` and `ARIA2_RPC_SECRET=...`.
+3. Start, then open http://localhost:8080:
+   ```shell
+   docker compose -f compose.local.yml up -d --build
+   ```
+
 ## Configuration
 
 | Variable | Default | Description |
@@ -55,7 +98,7 @@ One container: Go API, SQLite and the embedded Svelte UI. Authentication is dele
 | `DEBRIDGE_ALLDEBRID_API_KEY` | **required** | AllDebrid API key |
 | `DEBRIDGE_CF_TEAM_DOMAIN` | **required**\* | e.g. `myteam.cloudflareaccess.com` |
 | `DEBRIDGE_CF_AUD` | **required**\* | Access application AUD tag |
-| `DEBRIDGE_AUTH_MODE` | `cloudflare` | `none` disables auth (local development only) |
+| `DEBRIDGE_AUTH_MODE` | `cloudflare` | `none` disables auth (see [Without Cloudflare](#without-cloudflare)) |
 | `DEBRIDGE_ARIA2_URL` | `http://localhost:6800/jsonrpc` | aria2 JSON-RPC endpoint |
 | `DEBRIDGE_ARIA2_SECRET` | | aria2 RPC secret |
 | `DEBRIDGE_ARIA2_DIR` | | Base download dir, as aria2 sees it |
