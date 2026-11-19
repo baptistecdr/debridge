@@ -25,9 +25,11 @@
 * Prometheus metrics.
 
 One container: Go API, SQLite and the embedded Svelte UI. Authentication is delegated to
-[Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/policies/access/).
+[Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/policies/access/), or disabled.
 
 ## Quick start
+
+### With Cloudflare (recommended)
 
 [docker-compose.yml](docker-compose.yml) runs Debridge, aria2 and a Cloudflare tunnel; no port is published.
 
@@ -48,6 +50,23 @@ One container: Go API, SQLite and the embedded Svelte UI. Authentication is dele
    docker compose up -d --build
    ```
 
+### Without Cloudflare
+
+With `DEBRIDGE_AUTH_MODE=none`, Debridge has **no authentication**: anyone who reaches it can use your
+AllDebrid account. Publish it on `127.0.0.1` only, or put it behind your own authenticating reverse proxy.
+
+[compose.local.yml](compose.local.yml) runs Debridge and aria2, with Debridge on `127.0.0.1:8080`.
+
+1. Create `.env` next to it:
+   ```shell
+   ALLDEBRID_API_KEY=...
+   ARIA2_RPC_SECRET=...
+   ```
+2. Start, then open http://localhost:8080:
+   ```shell
+   docker compose -f compose.local.yml up -d --build
+   ```
+
 ## Configuration
 
 | Variable | Default | Description |
@@ -55,7 +74,7 @@ One container: Go API, SQLite and the embedded Svelte UI. Authentication is dele
 | `DEBRIDGE_ALLDEBRID_API_KEY` | **required** | AllDebrid API key |
 | `DEBRIDGE_CF_TEAM_DOMAIN` | **required**\* | e.g. `myteam.cloudflareaccess.com` |
 | `DEBRIDGE_CF_AUD` | **required**\* | Access application AUD tag |
-| `DEBRIDGE_AUTH_MODE` | `cloudflare` | `none` disables auth (local development only) |
+| `DEBRIDGE_AUTH_MODE` | `cloudflare` | `none` disables auth (see [Without Cloudflare](#without-cloudflare)) |
 | `DEBRIDGE_ARIA2_URL` | `http://localhost:6800/jsonrpc` | aria2 JSON-RPC endpoint |
 | `DEBRIDGE_ARIA2_SECRET` | | aria2 RPC secret |
 | `DEBRIDGE_ARIA2_DIR` | | Base download dir, as aria2 sees it |
