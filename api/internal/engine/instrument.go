@@ -6,6 +6,7 @@ import (
 
 	alldebrid "github.com/pierre-emmanuelJ/open-alldebrid/sdks/go"
 
+	"github.com/baptistecdr/debridge/internal/aria2"
 	"github.com/baptistecdr/debridge/internal/metrics"
 )
 
@@ -90,4 +91,18 @@ func (d instrumentedDownloader) AddURI(ctx context.Context, uri string, opts map
 	r, err := d.next.AddURI(ctx, uri, opts)
 	observe(ctx, d.m, metrics.ServiceAria2, metrics.OpAddURI, start, err)
 	return r, err
+}
+
+func (d instrumentedDownloader) Stopped(ctx context.Context, num int) ([]aria2.Download, error) {
+	start := time.Now()
+	r, err := d.next.Stopped(ctx, num)
+	observe(ctx, d.m, metrics.ServiceAria2, metrics.OpTellStopped, start, err)
+	return r, err
+}
+
+func (d instrumentedDownloader) RemoveResult(ctx context.Context, gid string) error {
+	start := time.Now()
+	err := d.next.RemoveResult(ctx, gid)
+	observe(ctx, d.m, metrics.ServiceAria2, metrics.OpRemoveResult, start, err)
+	return err
 }

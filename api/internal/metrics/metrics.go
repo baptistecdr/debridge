@@ -41,12 +41,14 @@ const (
 	OpUnlock         = "unlock"
 	OpDelayedLink    = "delayed_link"
 	OpAddURI         = "add_uri"
+	OpTellStopped    = "tell_stopped"
+	OpRemoveResult   = "remove_result"
 )
 
 // operations lists every service and operation the engine calls.
 var operations = map[string][]string{
 	ServiceAllDebrid: {OpUploadMagnets, OpUploadTorrents, OpMagnets, OpMagnetFiles, OpRestartMagnet, OpUnlock, OpDelayedLink},
-	ServiceAria2:     {OpAddURI},
+	ServiceAria2:     {OpAddURI, OpTellStopped, OpRemoveResult},
 }
 
 var (
@@ -71,6 +73,7 @@ type Metrics struct {
 	ItemDuration   *prometheus.HistogramVec
 	BytesCompleted prometheus.Counter
 	FilesSent      prometheus.Counter
+	Requeued       prometheus.Counter // aria2 downloads added again after an HTTP 429
 	Outages        prometheus.Counter
 
 	Calls        *prometheus.CounterVec   // service, op, result
@@ -130,6 +133,10 @@ func New() *Metrics {
 			Namespace: namespace, Name: "files_sent_total",
 			Help: "Files handed to aria2.",
 		}),
+		Requeued: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: namespace, Name: "downloads_requeued_total",
+			Help: "aria2 downloads that failed with HTTP 429 (rate limited) and were added to aria2 again.",
+		}),
 		Outages: prometheus.NewCounter(prometheus.CounterOpts{
 			Namespace: namespace, Name: "outages_total",
 			Help: "Times the engine paused because AllDebrid or aria2 was unavailable (each backoff step counts).",
@@ -146,7 +153,7 @@ func New() *Metrics {
 	}
 	m.reg.MustRegister(
 		m.Submissions, m.ItemsAdded, m.ItemsCompleted, m.ItemsFailed, m.ItemsExpired, m.ItemsRelaunch, m.ItemsResent,
-		m.ItemsDeleted, m.ItemErrors, m.ItemDuration, m.BytesCompleted, m.FilesSent, m.Outages,
+		m.ItemsDeleted, m.ItemErrors, m.ItemDuration, m.BytesCompleted, m.FilesSent, m.Requeued, m.Outages,
 		m.Calls, m.CallDuration,
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
