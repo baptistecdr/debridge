@@ -14,7 +14,7 @@ Debridge sends magnet links, `.torrent` files and hoster URLs to AllDebrid and, 
 | Store | SQLite | Items and per-file send records |
 | Web UI | Svelte, embedded in the binary | Submit, list, retry, resend, delete |
 | AllDebrid | `open-alldebrid` Go SDK | Magnet upload/status/files, link unlock |
-| aria2 | JSON-RPC (`aria2.addUri`, `tellActive`, `tellWaiting`, `tellStopped`) | Downloads |
+| aria2 | JSON-RPC (`aria2.addUri`, `tellActive`, `tellWaiting`, `tellStopped`, `removeDownloadResult`) | Downloads |
 | Cloudflare Access | In front of the host | Login |
 
 ## 3. Authentication and security
@@ -100,7 +100,11 @@ Errors are classified. **(tested)**
 
 While the item list has been requested in the last 30 s, every 5 s the engine reads aria2's downloads (`tellActive`, and `tellWaiting` and `tellStopped` up to 1000 each) into an in-memory snapshot, so listing items never waits on aria2; nobody looking means no polling. For each item with recorded GIDs, the list sums up its files: `state` is `error` if any file failed or was removed in aria2, else `downloading` if any is active, else `queued`, `paused`, `complete` (every file aria2 still knows is complete) or `unknown` (aria2 knows none of them, e.g. after a restart or once its results were purged). While aria2 cannot be reached the status is left out. **(tested)**
 
-### 6.4 Cleaner
+### 6.4 Rate-limited downloads
+
+aria2 abandons a download at once when AllDebrid answers HTTP 429, and never retries it. Every `POLL_INTERVAL`, Debridge lists aria2's stopped downloads (`aria2.tellStopped`, up to 1000) and adds each single-file download that failed with `status=429` again: same link, `dir` and `out`. It waits 30 s after first seeing the failure, doubling for each further requeue of that file (cap 10 min), and gives up after 10 requeues, leaving the download failed in aria2. The failed download is then removed from aria2's results (`aria2.removeDownloadResult`) so it is requeued only once; if aria2 refuses, Debridge remembers it instead. This state is kept in memory: a restart starts the count again. It applies to every download in aria2, including ones Debridge did not send. **(tested)**
+
+### 6.5 Cleaner
 
 Runs at startup and every `CLEANUP_INTERVAL`:
 - Items `pending` for longer than `PENDING_TIMEOUT_DAYS` since they were created or last relaunched become `failed` ("timed out waiting for AllDebrid"). **(tested, including the relaunch case)**
