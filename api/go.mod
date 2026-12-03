@@ -7,7 +7,7 @@ require (
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/pierre-emmanuelJ/open-alldebrid/sdks/go v0.0.0-20261010085756-8ddbf827d5b7
 	github.com/prometheus/client_golang v1.25.0
-	modernc.org/sqlite v1.63.0
+	modernc.org/sqlite v1.64.0
 )
 
 require (
