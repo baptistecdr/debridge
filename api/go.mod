@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	github.com/MicahParks/keyfunc/v3 v3.9.2
-	github.com/golang-jwt/jwt/v5 v5.3.1
+	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/pierre-emmanuelJ/open-alldebrid/sdks/go v0.0.0-20261010085756-8ddbf827d5b7
 	github.com/prometheus/client_golang v1.25.0
 	modernc.org/sqlite v1.63.0
