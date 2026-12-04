@@ -14,6 +14,13 @@
 
 </div>
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png">
+    <img src="docs/screenshot-light.png" alt="Debridge web UI: a form to add magnet links, hoster links and .torrent files, above a list of downloads showing AllDebrid progress, items sent to aria2, and a failed item with a Retry button" width="600">
+  </picture>
+</p>
+
 ## Features
 
 * Cached items go straight to aria2; others are polled until AllDebrid has them.
@@ -142,3 +149,7 @@ cd api && go test -race ./... && golangci-lint run ./...
 ## Thanks to
 
 - https://github.com/pierre-emmanuelJ/open-alldebrid
+
+## License
+
+[MIT](LICENSE)
