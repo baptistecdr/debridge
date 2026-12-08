@@ -70,3 +70,51 @@ func TestErrorKinds(t *testing.T) {
 		})
 	}
 }
+
+func TestListDownloads(t *testing.T) {
+	var reqs []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		reqs = append(reqs, req)
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":"debridge","result":[{"gid":"g","status":"active",
+			"totalLength":"1000","completedLength":"250","downloadSpeed":"","errorCode":"0"}]}`)
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "s")
+	active, err := c.Active(t.Context())
+	if err != nil || len(active) != 1 {
+		t.Fatalf("active=%v err=%v", active, err)
+	}
+	if d := active[0]; d.GID != "g" || d.Status != "active" || d.TotalLength != 1000 || d.CompletedLength != 250 || d.DownloadSpeed != 0 {
+		t.Fatalf("download = %+v", d)
+	}
+	if _, err := c.Waiting(t.Context(), 10); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Stopped(t.Context(), 20); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []struct {
+		method string
+		params int // token, offset, num, keys
+	}{{"aria2.tellActive", 2}, {"aria2.tellWaiting", 4}, {"aria2.tellStopped", 4}} {
+		params, _ := reqs[i]["params"].([]any)
+		if reqs[i]["method"] != want.method || len(params) != want.params || params[0] != "token:s" {
+			t.Errorf("request %d = %v", i, reqs[i])
+		}
+	}
+}
+
+func TestIntParsing(t *testing.T) {
+	var n Int
+	if err := json.Unmarshal([]byte(`"12x"`), &n); err == nil {
+		t.Fatal("accepted a non-number")
+	}
+	if err := json.Unmarshal([]byte(`42`), &n); err != nil || n != 42 {
+		t.Fatalf("plain number: %v %v", n, err)
+	}
+	if err := json.Unmarshal([]byte(`""`), &n); err != nil || n != 0 {
+		t.Fatalf("empty string: %v %v", n, err)
+	}
+}

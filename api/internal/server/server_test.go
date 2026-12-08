@@ -25,12 +25,21 @@ import (
 )
 
 type fakeEngine struct {
-	wakes  int
-	status engine.Status
+	wakes     int
+	status    engine.Status
+	downloads map[string]engine.Downloads // by first GID
 }
 
 func (f *fakeEngine) Wake()                 { f.wakes++ }
 func (f *fakeEngine) Status() engine.Status { return f.status }
+func (f *fakeEngine) Downloads(gids []string) *engine.Downloads {
+	d, ok := f.downloads[gids[0]]
+	if !ok {
+		return nil
+	}
+	d.Files = len(gids)
+	return &d
+}
 
 type deny struct{}
 
@@ -243,7 +252,7 @@ func TestResend(t *testing.T) {
 	}
 	it.State, it.FinishedAt = store.StateDone, 1
 	_ = s.Save(context.Background(), &it, 1)
-	_ = s.MarkSent(context.Background(), it.ID, "l")
+	_ = s.MarkSent(context.Background(), it.ID, "l", "")
 
 	if rec := do(t, h, "POST", "/api/items/"+id(it.ID)+"/resend", nil, csrfHdr); rec.Code != 204 {
 		t.Fatalf("resend on a done item = %d %s, want 204", rec.Code, rec.Body)
@@ -357,5 +366,39 @@ func TestMetrics(t *testing.T) {
 	}
 	if rec := do(t, h, "GET", "/metrics", nil, nil); rec.Code == 200 {
 		t.Error("the API listener must not serve the metrics")
+	}
+}
+
+func TestListShowsAria2Downloads(t *testing.T) {
+	h, s, eng := setup(t, auth.None{})
+	sent := store.Item{Kind: "link", Source: "a", Key: "a"}
+	old := store.Item{Kind: "link", Source: "b", Key: "b"}
+	for _, it := range []*store.Item{&sent, &old} {
+		if err := s.Create(t.Context(), it, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = s.MarkSent(t.Context(), sent.ID, "a", "g1")
+	_ = s.MarkSent(t.Context(), old.ID, "b", "") // sent before GIDs were recorded
+	eng.downloads = map[string]engine.Downloads{"g1": {State: engine.DownloadActive, TotalBytes: 10}}
+
+	rec := do(t, h, "GET", "/api/items", nil, nil)
+	var items []map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &items); err != nil {
+		t.Fatal(err)
+	}
+	byID := map[float64]map[string]any{}
+	for _, it := range items {
+		byID[it["id"].(float64)] = it
+	}
+	d, ok := byID[float64(sent.ID)]["aria2"].(map[string]any)
+	if !ok || d["state"] != "downloading" || d["totalBytes"] != float64(10) || d["files"] != float64(1) {
+		t.Fatalf("aria2 = %v", byID[float64(sent.ID)]["aria2"])
+	}
+	if _, ok := byID[float64(old.ID)]["aria2"]; ok {
+		t.Fatalf("aria2 state for an item without GIDs: %v", byID[float64(old.ID)])
+	}
+	if byID[float64(sent.ID)]["name"] == nil || byID[float64(sent.ID)]["state"] != "pending" {
+		t.Fatalf("item fields lost: %v", byID[float64(sent.ID)])
 	}
 }

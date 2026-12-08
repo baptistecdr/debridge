@@ -16,6 +16,9 @@
 // times in a stage it is parked as "failed" until the user relaunches it. An
 // error that concerns every item (AllDebrid or aria2 down, bad API key, rate
 // limit) pauses the whole engine instead and costs no item an attempt.
+//
+// Separately, aria2's downloads are read for the UI while someone looks at
+// it (see downloads.go).
 package engine
 
 import (
@@ -28,6 +31,7 @@ import (
 
 	alldebrid "github.com/pierre-emmanuelJ/open-alldebrid/sdks/go"
 
+	"github.com/baptistecdr/debridge/internal/aria2"
 	"github.com/baptistecdr/debridge/internal/metrics"
 	"github.com/baptistecdr/debridge/internal/store"
 )
@@ -46,6 +50,9 @@ type Debrid interface {
 // Downloader queues direct links in aria2.
 type Downloader interface {
 	AddURI(ctx context.Context, uri string, opts map[string]string) (string, error)
+	Active(ctx context.Context) ([]aria2.Download, error)
+	Waiting(ctx context.Context, num int) ([]aria2.Download, error)
+	Stopped(ctx context.Context, num int) ([]aria2.Download, error)
 }
 
 type Settings struct {
@@ -76,6 +83,7 @@ type Engine struct {
 	mu       sync.Mutex
 	inFlight map[int64]bool
 	outage   outage
+	dls      downloadSnapshot // aria2's downloads, for the UI
 }
 
 const (
@@ -123,6 +131,7 @@ func (e *Engine) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
+			e.RefreshDownloads(ctx)
 		case <-e.wake:
 		case <-clean.C:
 			e.Clean(ctx)

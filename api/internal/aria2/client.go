@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -58,6 +59,62 @@ func (c *Client) AddURI(ctx context.Context, uri string, opts map[string]string)
 	var gid string
 	err := c.call(ctx, "aria2.addUri", params, &gid)
 	return gid, err
+}
+
+// Download is the state of one download, as aria2.tellStatus reports it.
+type Download struct {
+	GID string `json:"gid"`
+	// Status is active, waiting or paused for a download that is not
+	// finished, and complete, error or removed for a stopped one.
+	Status          string `json:"status"`
+	TotalLength     Int    `json:"totalLength"`
+	CompletedLength Int    `json:"completedLength"`
+	DownloadSpeed   Int    `json:"downloadSpeed"`
+	ErrorCode       string `json:"errorCode"`
+	ErrorMessage    string `json:"errorMessage"`
+}
+
+// Int is a number aria2 sends as a decimal string.
+type Int int64
+
+func (n *Int) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err != nil {
+		return json.Unmarshal(b, (*int64)(n)) // tolerate a plain number
+	}
+	if s == "" {
+		*n = 0
+		return nil
+	}
+	v, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		return err
+	}
+	*n = Int(v)
+	return nil
+}
+
+var statusKeys = []string{"gid", "status", "totalLength", "completedLength", "downloadSpeed", "errorCode", "errorMessage"}
+
+// Active lists the downloads aria2 is downloading now.
+func (c *Client) Active(ctx context.Context) ([]Download, error) {
+	var out []Download
+	err := c.call(ctx, "aria2.tellActive", []any{statusKeys}, &out)
+	return out, err
+}
+
+// Waiting lists up to num queued or paused downloads, in queue order.
+func (c *Client) Waiting(ctx context.Context, num int) ([]Download, error) {
+	var out []Download
+	err := c.call(ctx, "aria2.tellWaiting", []any{0, num, statusKeys}, &out)
+	return out, err
+}
+
+// Stopped lists up to num finished, failed or removed downloads, oldest first.
+func (c *Client) Stopped(ctx context.Context, num int) ([]Download, error) {
+	var out []Download
+	err := c.call(ctx, "aria2.tellStopped", []any{0, num, statusKeys}, &out)
+	return out, err
 }
 
 func (c *Client) call(ctx context.Context, method string, params []any, out any) error {

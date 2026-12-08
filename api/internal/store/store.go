@@ -116,6 +116,9 @@ var migrations = []string{
 		finished_at = cast(strftime('%s', 'now') as integer), updated_at = cast(strftime('%s', 'now') as integer)
 	where state = 'pending' and id > (select min(p.id) from items p where p.key = items.key and p.state = 'pending');
 	create unique index items_pending_key on items (key) where state = 'pending';`,
+	// 4: the aria2 GID of each file sent, so the UI can show its download.
+	// Files sent before this version have none.
+	`alter table sent_files add column gid text not null default '';`,
 }
 
 func Open(path string) (*Store, error) {
@@ -383,12 +386,34 @@ func (s *Store) SentFiles(ctx context.Context, id int64) (map[string]bool, error
 	return sent, rows.Err()
 }
 
-// MarkSent records that a file was handed to aria2 and forgets any delay.
-func (s *Store) MarkSent(ctx context.Context, id int64, file string) error {
-	if _, err := s.db.ExecContext(ctx, `insert or ignore into sent_files (item_id, file) values (?, ?)`, id, file); err != nil {
+// MarkSent records that a file was handed to aria2 as download gid and
+// forgets any delay.
+func (s *Store) MarkSent(ctx context.Context, id int64, file, gid string) error {
+	if _, err := s.db.ExecContext(ctx, `insert into sent_files (item_id, file, gid) values (?, ?, ?)
+		on conflict(item_id, file) do update set gid = excluded.gid`, id, file, gid); err != nil {
 		return err
 	}
 	return s.ClearDelay(ctx, id, file)
+}
+
+// GIDs returns the aria2 GIDs of the files sent for each item, by item ID.
+// Items without any are left out.
+func (s *Store) GIDs(ctx context.Context) (map[int64][]string, error) {
+	rows, err := s.db.QueryContext(ctx, `select item_id, gid from sent_files where gid != '' order by item_id, file`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64][]string{}
+	for rows.Next() {
+		var id int64
+		var gid string
+		if err := rows.Scan(&id, &gid); err != nil {
+			return nil, err
+		}
+		out[id] = append(out[id], gid)
+	}
+	return out, rows.Err()
 }
 
 // Delays returns the AllDebrid delayed-link IDs of an item's files.

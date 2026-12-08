@@ -69,11 +69,12 @@ func (e *Engine) dispatch(ctx context.Context, it *store.Item) (done, waiting bo
 		if dir := e.targetDir(it, f, len(files), wrap); dir != "" {
 			opts["dir"] = dir
 		}
-		if _, err := e.dl.AddURI(ctx, direct, opts); err != nil {
+		gid, err := e.dl.AddURI(ctx, direct, opts)
+		if err != nil {
 			return false, false, fmt.Errorf("%s: %w", f.name, err)
 		}
 		// aria2 has the file: record it even if shutdown has begun.
-		if err := e.store.MarkSent(context.WithoutCancel(ctx), it.ID, f.link); err != nil {
+		if err := e.store.MarkSent(context.WithoutCancel(ctx), it.ID, f.link, gid); err != nil {
 			return false, false, err
 		}
 		e.log.Info("sent to aria2", "item", it.ID, "file", f.name)

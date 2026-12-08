@@ -22,7 +22,19 @@
     return `${(n / 1024 ** i).toFixed(i ? 1 : 0)} ${u[i]}`;
   }
 
+  // What aria2 does with the item's files; absent for items sent before
+  // this was tracked, or while aria2 cannot be reached.
+  const dl = $derived(item.state === 'done' ? item.aria2 : undefined);
+  const ARIA2 = {
+    downloading: { cls: 'run', label: 'Downloading' },
+    queued: { cls: 'run', label: 'Queued in aria2' },
+    paused: { cls: 'run', label: 'Paused in aria2' },
+    complete: { cls: 'ok', label: 'Downloaded' },
+    error: { cls: 'bad', label: 'Download failed' },
+  };
+
   const status = $derived.by(() => {
+    if (dl && ARIA2[dl.state]) return ARIA2[dl.state];
     if (item.state === 'done') return { cls: 'ok', label: 'Sent to aria2' };
     if (item.state === 'failed') return { cls: 'bad', label: 'Failed' };
     if (item.stage === 'dispatch') return { cls: 'run', label: 'Sending to aria2' };
@@ -31,9 +43,15 @@
   });
 
   const name = $derived(item.name || item.source);
-  const showProgress = $derived(item.state === 'pending' && item.stage === 'wait' && item.progress > 0);
-  // Rounded down, so it never reads 100% while AllDebrid is still working.
-  const percent = $derived(Math.floor(item.progress));
+  // aria2's download progress once sent, else AllDebrid's.
+  const showDownload = $derived(!!dl && dl.totalBytes > 0 && dl.state !== 'complete');
+  const progress = $derived(showDownload ? (100 * dl.completedBytes) / dl.totalBytes : item.progress);
+  const showProgress = $derived(
+    showDownload || (item.state === 'pending' && item.stage === 'wait' && item.progress > 0),
+  );
+  const progressLabel = $derived(showDownload ? 'aria2 download' : 'AllDebrid');
+  // Rounded down, so it never reads 100% while still working.
+  const percent = $derived(Math.floor(progress));
 </script>
 
 <article class={status.cls} data-id={item.id}>
@@ -46,14 +64,23 @@
   <div class="meta">
     {#if showProgress}<span class="percent">{percent}%</span>{/if}
     {#if item.size}<span>{fmtBytes(item.size)}</span>{/if}
-    {#if item.filesTotal}<span>{item.filesSent}/{item.filesTotal} files</span>{/if}
+    {#if showDownload && dl.speed > 0}<span>{fmtBytes(dl.speed)}/s</span>{/if}
+    {#if dl && dl.files > 1}<span>{dl.complete}/{dl.files} downloaded</span>
+    {:else if item.filesTotal}<span>{item.filesSent}/{item.filesTotal} files</span>{/if}
     {#if item.state === 'pending' && item.stage === 'wait'}<span>next check in {eta(item.nextAttemptAt)}</span>{/if}
   </div>
 
   {#if showProgress}
-    <div class="bar" role="progressbar" aria-label={`AllDebrid progress of ${name}`} aria-valuenow={percent} aria-valuemin="0" aria-valuemax="100">
-      <div style:width="{item.progress}%"></div>
+    <div class="bar" role="progressbar" aria-label={`${progressLabel} progress of ${name}`} aria-valuenow={percent} aria-valuemin="0" aria-valuemax="100">
+      <div style:width="{progress}%"></div>
     </div>
+  {/if}
+
+  {#if dl?.error}
+    <p class="error">
+      aria2: {dl.error}
+      {#if dl.failed > 1}<span class="muted">— {dl.failed} files failed</span>{/if}
+    </p>
   {/if}
 
   {#if item.lastError}
