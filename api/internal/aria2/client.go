@@ -60,6 +60,46 @@ func (c *Client) AddURI(ctx context.Context, uri string, opts map[string]string)
 	return gid, err
 }
 
+// Download is the state of one download, as aria2.tellStopped reports it.
+type Download struct {
+	GID          string `json:"gid"`
+	Status       string `json:"status"` // complete, error or removed for a stopped download
+	ErrorCode    string `json:"errorCode"`
+	ErrorMessage string `json:"errorMessage"`
+	Dir          string `json:"dir"`
+	Files        []File `json:"files"`
+}
+
+type File struct {
+	Path string `json:"path"`
+	URIs []URI  `json:"uris"`
+}
+
+type URI struct {
+	URI string `json:"uri"`
+}
+
+// RateLimited reports whether the download failed because the server
+// answered HTTP 429. aria2 never retries those itself.
+func (d *Download) RateLimited() bool {
+	return d.Status == "error" && strings.Contains(d.ErrorMessage, "status=429")
+}
+
+var stoppedKeys = []string{"gid", "status", "errorCode", "errorMessage", "dir", "files"}
+
+// Stopped lists up to num finished, failed or removed downloads, oldest first.
+func (c *Client) Stopped(ctx context.Context, num int) ([]Download, error) {
+	var out []Download
+	err := c.call(ctx, "aria2.tellStopped", []any{0, num, stoppedKeys}, &out)
+	return out, err
+}
+
+// RemoveResult forgets a stopped download.
+func (c *Client) RemoveResult(ctx context.Context, gid string) error {
+	var ok string
+	return c.call(ctx, "aria2.removeDownloadResult", []any{gid}, &ok)
+}
+
 func (c *Client) call(ctx context.Context, method string, params []any, out any) error {
 	if c.secret != "" {
 		params = append([]any{"token:" + c.secret}, params...)

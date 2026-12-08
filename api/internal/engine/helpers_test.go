@@ -2,6 +2,8 @@ package engine
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -11,6 +13,7 @@ import (
 
 	alldebrid "github.com/pierre-emmanuelJ/open-alldebrid/sdks/go"
 
+	"github.com/baptistecdr/debridge/internal/aria2"
 	"github.com/baptistecdr/debridge/internal/store"
 )
 
@@ -122,6 +125,33 @@ type fakeDL struct {
 	down   error                    // fails every call while set
 	block  map[string]chan struct{} // calls for this URI wait until closed
 	added  func(uri string)         // called after a successful call
+	// stopped is what Stopped answers; RemoveResult deletes from it.
+	stopped   []aria2.Download
+	removeErr error
+}
+
+func (d *fakeDL) Stopped(context.Context, int) ([]aria2.Download, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.down != nil {
+		return nil, d.down
+	}
+	return append([]aria2.Download(nil), d.stopped...), nil
+}
+
+func (d *fakeDL) RemoveResult(_ context.Context, gid string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.removeErr != nil {
+		return d.removeErr
+	}
+	for i := range d.stopped {
+		if d.stopped[i].GID == gid {
+			d.stopped = append(d.stopped[:i], d.stopped[i+1:]...)
+			return nil
+		}
+	}
+	return errors.New("not found")
 }
 
 func (d *fakeDL) AddURI(_ context.Context, uri string, opts map[string]string) (string, error) {
@@ -144,7 +174,7 @@ func (d *fakeDL) AddURI(_ context.Context, uri string, opts map[string]string) (
 	if d.added != nil {
 		d.added(uri)
 	}
-	return "gid", nil
+	return fmt.Sprintf("gid%d", len(d.calls)), nil
 }
 
 func (d *fakeDL) uris() []string {

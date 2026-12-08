@@ -16,6 +16,9 @@
 // times in a stage it is parked as "failed" until the user relaunches it. An
 // error that concerns every item (AllDebrid or aria2 down, bad API key, rate
 // limit) pauses the whole engine instead and costs no item an attempt.
+//
+// Separately, downloads aria2 abandoned because AllDebrid answered HTTP 429
+// are added to aria2 again (see requeue.go).
 package engine
 
 import (
@@ -28,6 +31,7 @@ import (
 
 	alldebrid "github.com/pierre-emmanuelJ/open-alldebrid/sdks/go"
 
+	"github.com/baptistecdr/debridge/internal/aria2"
 	"github.com/baptistecdr/debridge/internal/metrics"
 	"github.com/baptistecdr/debridge/internal/store"
 )
@@ -46,6 +50,8 @@ type Debrid interface {
 // Downloader queues direct links in aria2.
 type Downloader interface {
 	AddURI(ctx context.Context, uri string, opts map[string]string) (string, error)
+	Stopped(ctx context.Context, num int) ([]aria2.Download, error)
+	RemoveResult(ctx context.Context, gid string) error
 }
 
 type Settings struct {
@@ -76,6 +82,7 @@ type Engine struct {
 	mu       sync.Mutex
 	inFlight map[int64]bool
 	outage   outage
+	requeue  map[string]*requeueState // by aria2 GID; used by Run's goroutine only
 }
 
 const (
@@ -97,6 +104,7 @@ func New(s *store.Store, ad Debrid, dl Downloader, cfg *Settings, log *slog.Logg
 		wake:     make(chan struct{}, 1),
 		slots:    make(chan struct{}, c.Workers),
 		inFlight: map[int64]bool{},
+		requeue:  map[string]*requeueState{},
 	}
 }
 
@@ -115,6 +123,8 @@ func (e *Engine) Run(ctx context.Context) {
 	defer tick.Stop()
 	clean := time.NewTicker(e.cfg.CleanupInterval)
 	defer clean.Stop()
+	requeue := time.NewTicker(e.cfg.PollInterval)
+	defer requeue.Stop()
 	defer e.Drain()
 	e.Clean(ctx)
 	e.Tick(ctx)
@@ -126,6 +136,9 @@ func (e *Engine) Run(ctx context.Context) {
 		case <-e.wake:
 		case <-clean.C:
 			e.Clean(ctx)
+			continue
+		case <-requeue.C:
+			e.Requeue(ctx)
 			continue
 		}
 		e.Tick(ctx)

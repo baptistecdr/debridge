@@ -14,7 +14,7 @@ Debridge sends magnet links, `.torrent` files and hoster URLs to AllDebrid and, 
 | Store | SQLite | Items and per-file send records |
 | Web UI | Svelte, embedded in the binary | Submit, list, retry, resend, delete |
 | AllDebrid | `open-alldebrid` Go SDK | Magnet upload/status/files, link unlock |
-| aria2 | JSON-RPC (`aria2.addUri`) | Downloads |
+| aria2 | JSON-RPC (`aria2.addUri`, `tellStopped`, `removeDownloadResult`) | Downloads |
 | Cloudflare Access | In front of the host | Login |
 
 ## 3. Authentication and security
@@ -96,7 +96,11 @@ Errors are classified. **(tested)**
 - Relaunch (`POST /api/items/{id}/retry`, failed items only; or `POST /api/items/retry-failed` for all of them) sets `pending`, `attempts = 0`, due now, restarts the pending timeout, and keeps the current stage. An item whose key is already pending again (it was resubmitted) is not relaunched, since both would send every file to aria2; of several failed items with one key, retry-failed relaunches only the newest. **(tested)**
 - Resend (`POST /api/items/{id}/resend`, done items only) sends the item's files to aria2 again with fresh links: it sets `pending`, `attempts = 0`, due now, restarts the pending timeout, and forgets `sent_files` and `file_delays`. Magnets and hoster links restart at **submit** (uploaded or unlocked again); a torrent item restarts at **wait** on its existing magnet, since its `.torrent` file was dropped, and fails if AllDebrid no longer has it. Like a relaunch, it is refused while the key is pending as another item. **(tested)**
 
-### 6.3 Cleaner
+### 6.3 Rate-limited downloads
+
+aria2 abandons a download at once when AllDebrid answers HTTP 429, and never retries it. Every `POLL_INTERVAL`, Debridge lists aria2's stopped downloads (`aria2.tellStopped`, up to 1000) and adds each single-file download that failed with `status=429` again: same link, `dir` and `out`. It waits 30 s after first seeing the failure, doubling for each further requeue of that file (cap 10 min), and gives up after 10 requeues, leaving the download failed in aria2. The failed download is then removed from aria2's results (`aria2.removeDownloadResult`) so it is requeued only once; if aria2 refuses, Debridge remembers it instead. This state is kept in memory: a restart starts the count again. It applies to every download in aria2, including ones Debridge did not send. **(tested)**
+
+### 6.4 Cleaner
 
 Runs at startup and every `CLEANUP_INTERVAL`:
 - Items `pending` for longer than `PENDING_TIMEOUT_DAYS` since they were created or last relaunched become `failed` ("timed out waiting for AllDebrid"). **(tested, including the relaunch case)**
