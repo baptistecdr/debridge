@@ -14,7 +14,7 @@ Debridge sends magnet links, `.torrent` files and hoster URLs to AllDebrid and, 
 | Store | SQLite | Items and per-file send records |
 | Web UI | Svelte, embedded in the binary | Submit, list, retry, resend, delete |
 | AllDebrid | `open-alldebrid` Go SDK | Magnet upload/status/files, link unlock |
-| aria2 | JSON-RPC (`aria2.addUri`) | Downloads |
+| aria2 | JSON-RPC (`aria2.addUri`, `tellActive`, `tellWaiting`, `tellStopped`) | Downloads |
 | Cloudflare Access | In front of the host | Login |
 
 ## 3. Authentication and security
@@ -51,7 +51,7 @@ Debridge sends magnet links, `.torrent` files and hoster URLs to AllDebrid and, 
 | `nextAttemptAt`, `createdAt`, `updatedAt`, `finishedAt` | Unix seconds |
 | `pendingSince` | When the item last became pending (created or relaunched); the pending timeout counts from here (internal) |
 
-`sent_files(item_id, file)` records each AllDebrid file link already handed to aria2. `file_delays(item_id, file, delayed_id)` records files AllDebrid is still preparing. Both are deleted with the item.
+`sent_files(item_id, file, gid)` records each AllDebrid file link already handed to aria2, with the GID aria2 gave the download (empty for files sent before version 4 of the schema). `file_delays(item_id, file, delayed_id)` records files AllDebrid is still preparing. Both are deleted with the item.
 
 Writes from the engine only apply while the item is still `pending`, so a worker never overwrites a deletion or a change made by the cleaner. **(tested)**
 
@@ -96,7 +96,11 @@ Errors are classified. **(tested)**
 - Relaunch (`POST /api/items/{id}/retry`, failed items only; or `POST /api/items/retry-failed` for all of them) sets `pending`, `attempts = 0`, due now, restarts the pending timeout, and keeps the current stage. An item whose key is already pending again (it was resubmitted) is not relaunched, since both would send every file to aria2; of several failed items with one key, retry-failed relaunches only the newest. **(tested)**
 - Resend (`POST /api/items/{id}/resend`, done items only) sends the item's files to aria2 again with fresh links: it sets `pending`, `attempts = 0`, due now, restarts the pending timeout, and forgets `sent_files` and `file_delays`. Magnets and hoster links restart at **submit** (uploaded or unlocked again); a torrent item restarts at **wait** on its existing magnet, since its `.torrent` file was dropped, and fails if AllDebrid no longer has it. Like a relaunch, it is refused while the key is pending as another item. **(tested)**
 
-### 6.3 Cleaner
+### 6.3 aria2 download status
+
+While the item list has been requested in the last 30 s, every 5 s the engine reads aria2's downloads (`tellActive`, and `tellWaiting` and `tellStopped` up to 1000 each) into an in-memory snapshot, so listing items never waits on aria2; nobody looking means no polling. For each item with recorded GIDs, the list sums up its files: `state` is `error` if any file failed or was removed in aria2, else `downloading` if any is active, else `queued`, `paused`, `complete` (every file aria2 still knows is complete) or `unknown` (aria2 knows none of them, e.g. after a restart or once its results were purged). While aria2 cannot be reached the status is left out. **(tested)**
+
+### 6.4 Cleaner
 
 Runs at startup and every `CLEANUP_INTERVAL`:
 - Items `pending` for longer than `PENDING_TIMEOUT_DAYS` since they were created or last relaunched become `failed` ("timed out waiting for AllDebrid"). **(tested, including the relaunch case)**
@@ -111,7 +115,7 @@ JSON errors are `{"error": "..."}`.
 | GET | `/healthz` | 200 if the database responds, else 503 |
 | GET | `/api/me` | `{email, maxRetries, retentionDays, pollSeconds}` |
 | GET | `/api/status` | `{}` when healthy, or `{outage, pausedUntil}` during an outage |
-| GET | `/api/items` | All items, newest first |
+| GET | `/api/items` | All items, newest first. Items sent to aria2 carry `aria2: {state, files, active, queued, paused, complete, failed, missing, totalBytes, completedBytes, speed, error}` (6.3) |
 | POST | `/api/items` | Section 5 |
 | POST | `/api/items/retry-failed` | Relaunches every failed item whose key is not pending: `{relaunched: n}` |
 | POST | `/api/items/{id}/retry` | 204; 404 unknown; 409 if not failed or if its key is already pending |
@@ -121,7 +125,7 @@ JSON errors are `{"error": "..."}`.
 ## 8. Web UI
 
 - **Add downloads**: textarea for links; drop zone / file picker for `.torrent`, `.magnet`, `.txt`, `.list` files (multiple); per-entry feedback for rejected and duplicate entries.
-- **List**: filter tabs (All / In progress / Done / Failed with counts), refreshed every 3 s. Each row shows kind, name, state badge, size, files sent/total, a progress bar while AllDebrid works, the last error with attempt count and next retry time, **Retry** (failed items only), **Resend** (done items only) and **Delete** buttons.
+- **List**: filter tabs (All / In progress / Done / Failed with counts), refreshed every 3 s. Each row shows kind, name, state badge, size, files sent/total, a progress bar while AllDebrid works; once sent, the badge follows aria2 (Downloading, Queued in aria2, Paused in aria2, Downloaded, Download failed) with a progress bar, speed, files downloaded and aria2's error; the last error with attempt count and next retry time, **Retry** (failed items only), **Resend** (done items only) and **Delete** buttons.
 - **Retry all failed (n)** appears next to the filters when items have failed.
 - During an outage a banner shows the cause and when processing resumes; affected rows say they are paused and no retry was used.
 - If the Cloudflare session expires, API calls fail and a banner offers a reload.

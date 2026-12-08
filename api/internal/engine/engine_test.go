@@ -542,7 +542,7 @@ func TestShutdownAfterSendKeepsProgress(t *testing.T) {
 func TestSentLinkIsNotResent(t *testing.T) {
 	e := newEnv(t)
 	it := e.add("link", "https://host/f", "k", nil)
-	if err := e.store.MarkSent(context.Background(), it.ID, it.Source); err != nil {
+	if err := e.store.MarkSent(context.Background(), it.ID, it.Source, ""); err != nil {
 		t.Fatal(err)
 	}
 	e.tick(0)

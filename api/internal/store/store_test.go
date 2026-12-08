@@ -159,7 +159,7 @@ func TestSentFilesDelaysAndDeleteCascade(t *testing.T) {
 		t.Fatalf("delays: %v", d)
 	}
 	for _, f := range []string{"a", "a", "b"} {
-		if err := s.MarkSent(ctx, it.ID, f); err != nil {
+		if err := s.MarkSent(ctx, it.ID, f, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -409,7 +409,7 @@ func mustFinish(t *testing.T, s *Store, it *Item, now int64) {
 	ctx := context.Background()
 	it.Stage, it.MagnetID, it.DelayedID = StageDispatch, 42, "d"
 	it.ADStatus, it.ADStatusCode, it.Progress, it.FilesTotal = "Ready", 4, 100, 2
-	if err := s.MarkSent(ctx, it.ID, "a"); err != nil {
+	if err := s.MarkSent(ctx, it.ID, "a", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SetDelay(ctx, it.ID, "b", "d1"); err != nil {
@@ -481,5 +481,67 @@ func TestResendRefusals(t *testing.T) {
 	got, _ := s.Get(ctx, old.ID)
 	if got.State != StateDone || got.FilesSent != 1 {
 		t.Errorf("refused resend changed the item: %+v", got)
+	}
+}
+
+func TestGIDs(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	a := Item{Kind: "magnet", Source: "a", Key: "a"}
+	b := Item{Kind: "magnet", Source: "b", Key: "b"}
+	for _, it := range []*Item{&a, &b} {
+		if err := s.Create(ctx, it, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, m := range []struct {
+		id        int64
+		file, gid string
+	}{{a.ID, "f2", "g2"}, {a.ID, "f1", "g1"}, {b.ID, "f", ""}} {
+		if err := s.MarkSent(ctx, m.id, m.file, m.gid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gids, err := s.GIDs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := gids[a.ID]; len(g) != 2 || g[0] != "g1" || g[1] != "g2" {
+		t.Fatalf("gids of a = %v", g)
+	}
+	if _, ok := gids[b.ID]; ok {
+		t.Fatalf("file sent without a GID listed: %v", gids)
+	}
+	if it, _ := s.Get(ctx, a.ID); it.FilesSent != 2 {
+		t.Fatalf("files sent = %d", it.FilesSent)
+	}
+}
+
+// Files sent before GIDs were recorded upgrade with none.
+func TestUpgradeFromVersion3(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "v3.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, migrations[0]+";"+migrations[1]+";"+migrations[2]+`;
+		insert into items (kind, source, key, state, next_attempt_at, created_at, updated_at) values ('link', 'l', 'k', 'done', 7, 7, 7);
+		insert into sent_files (item_id, file) values (1, 'l');
+		pragma user_version = 3;`); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	gids, err := s.GIDs(ctx)
+	if err != nil || len(gids) != 0 {
+		t.Fatalf("gids = %v, err = %v", gids, err)
+	}
+	if it, err := s.Get(ctx, 1); err != nil || it.FilesSent != 1 {
+		t.Fatalf("item = %+v, err = %v", it, err)
 	}
 }

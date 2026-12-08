@@ -37,6 +37,14 @@ const (
 type Engine interface {
 	Wake()
 	Status() engine.Status
+	// Downloads sums up aria2's downloads with these GIDs; nil if unknown.
+	Downloads(gids []string) *engine.Downloads
+}
+
+// listedItem is an item as the list shows it, with its aria2 downloads.
+type listedItem struct {
+	store.Item
+	Aria2 *engine.Downloads `json:"aria2,omitempty"`
 }
 
 // Info is what the UI needs to know about the server's policies.
@@ -144,7 +152,19 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, items)
+	gids, err := s.store.GIDs(r.Context())
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	out := make([]listedItem, len(items))
+	for i := range items {
+		out[i] = listedItem{Item: items[i]}
+		if g := gids[items[i].ID]; len(g) > 0 {
+			out[i].Aria2 = s.eng.Downloads(g)
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // Result is the outcome for one submitted entry.

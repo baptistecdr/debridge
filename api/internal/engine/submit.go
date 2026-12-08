@@ -98,12 +98,13 @@ func (e *Engine) sendLink(ctx context.Context, it *store.Item, link string) erro
 	if it.Name != "" {
 		opts["out"] = safeName(it.Name)
 	}
-	if _, err := e.dl.AddURI(ctx, link, opts); err != nil {
+	gid, err := e.dl.AddURI(ctx, link, opts)
+	if err != nil {
 		return err
 	}
 	e.m.FilesSent.Inc()
 	// aria2 has the link: record it even if shutdown has begun.
-	return e.store.MarkSent(context.WithoutCancel(ctx), it.ID, it.Source)
+	return e.store.MarkSent(context.WithoutCancel(ctx), it.ID, it.Source, gid)
 }
 
 // wait checks whether AllDebrid has the files ready. done is only ever true

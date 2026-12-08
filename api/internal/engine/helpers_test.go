@@ -5,12 +5,14 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
 
 	alldebrid "github.com/pierre-emmanuelJ/open-alldebrid/sdks/go"
 
+	"github.com/baptistecdr/debridge/internal/aria2"
 	"github.com/baptistecdr/debridge/internal/store"
 )
 
@@ -122,6 +124,25 @@ type fakeDL struct {
 	down   error                    // fails every call while set
 	block  map[string]chan struct{} // calls for this URI wait until closed
 	added  func(uri string)         // called after a successful call
+	// What Active, Waiting and Stopped answer.
+	active, waiting, stopped []aria2.Download
+}
+
+func (d *fakeDL) list(l *[]aria2.Download) ([]aria2.Download, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.down != nil {
+		return nil, d.down
+	}
+	return append([]aria2.Download(nil), *l...), nil
+}
+
+func (d *fakeDL) Active(context.Context) ([]aria2.Download, error) { return d.list(&d.active) }
+func (d *fakeDL) Waiting(context.Context, int) ([]aria2.Download, error) {
+	return d.list(&d.waiting)
+}
+func (d *fakeDL) Stopped(context.Context, int) ([]aria2.Download, error) {
+	return d.list(&d.stopped)
 }
 
 func (d *fakeDL) AddURI(_ context.Context, uri string, opts map[string]string) (string, error) {
@@ -144,7 +165,7 @@ func (d *fakeDL) AddURI(_ context.Context, uri string, opts map[string]string) (
 	if d.added != nil {
 		d.added(uri)
 	}
-	return "gid", nil
+	return "gid" + strconv.Itoa(len(d.calls)), nil
 }
 
 func (d *fakeDL) uris() []string {

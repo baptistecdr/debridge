@@ -41,12 +41,15 @@ const (
 	OpUnlock         = "unlock"
 	OpDelayedLink    = "delayed_link"
 	OpAddURI         = "add_uri"
+	OpTellActive     = "tell_active"
+	OpTellWaiting    = "tell_waiting"
+	OpTellStopped    = "tell_stopped"
 )
 
 // operations lists every service and operation the engine calls.
 var operations = map[string][]string{
 	ServiceAllDebrid: {OpUploadMagnets, OpUploadTorrents, OpMagnets, OpMagnetFiles, OpRestartMagnet, OpUnlock, OpDelayedLink},
-	ServiceAria2:     {OpAddURI},
+	ServiceAria2:     {OpAddURI, OpTellActive, OpTellWaiting, OpTellStopped},
 }
 
 var (
