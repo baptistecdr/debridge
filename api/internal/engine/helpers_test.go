@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -124,8 +125,9 @@ type fakeDL struct {
 	down   error                    // fails every call while set
 	block  map[string]chan struct{} // calls for this URI wait until closed
 	added  func(uri string)         // called after a successful call
-	// What Active, Waiting and Stopped answer.
+	// What Active, Waiting and Stopped answer; RemoveResult deletes from stopped.
 	active, waiting, stopped []aria2.Download
+	removeErr                error
 }
 
 func (d *fakeDL) list(l *[]aria2.Download) ([]aria2.Download, error) {
@@ -143,6 +145,21 @@ func (d *fakeDL) Waiting(context.Context, int) ([]aria2.Download, error) {
 }
 func (d *fakeDL) Stopped(context.Context, int) ([]aria2.Download, error) {
 	return d.list(&d.stopped)
+}
+
+func (d *fakeDL) RemoveResult(_ context.Context, gid string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.removeErr != nil {
+		return d.removeErr
+	}
+	for i := range d.stopped {
+		if d.stopped[i].GID == gid {
+			d.stopped = append(d.stopped[:i], d.stopped[i+1:]...)
+			return nil
+		}
+	}
+	return errors.New("not found")
 }
 
 func (d *fakeDL) AddURI(_ context.Context, uri string, opts map[string]string) (string, error) {

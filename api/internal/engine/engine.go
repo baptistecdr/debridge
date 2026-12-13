@@ -17,8 +17,9 @@
 // error that concerns every item (AllDebrid or aria2 down, bad API key, rate
 // limit) pauses the whole engine instead and costs no item an attempt.
 //
-// Separately, aria2's downloads are read for the UI while someone looks at
-// it (see downloads.go).
+// Separately, downloads aria2 abandoned because AllDebrid answered HTTP 429
+// are added to aria2 again (see requeue.go), and aria2's downloads are read
+// for the UI while someone looks at it (see downloads.go).
 package engine
 
 import (
@@ -53,6 +54,7 @@ type Downloader interface {
 	Active(ctx context.Context) ([]aria2.Download, error)
 	Waiting(ctx context.Context, num int) ([]aria2.Download, error)
 	Stopped(ctx context.Context, num int) ([]aria2.Download, error)
+	RemoveResult(ctx context.Context, gid string) error
 }
 
 type Settings struct {
@@ -83,7 +85,8 @@ type Engine struct {
 	mu       sync.Mutex
 	inFlight map[int64]bool
 	outage   outage
-	dls      downloadSnapshot // aria2's downloads, for the UI
+	requeue  map[string]*requeueState // by aria2 GID; used by Run's goroutine only
+	dls      downloadSnapshot         // aria2's downloads, for the UI
 }
 
 const (
@@ -105,6 +108,7 @@ func New(s *store.Store, ad Debrid, dl Downloader, cfg *Settings, log *slog.Logg
 		wake:     make(chan struct{}, 1),
 		slots:    make(chan struct{}, c.Workers),
 		inFlight: map[int64]bool{},
+		requeue:  map[string]*requeueState{},
 	}
 }
 
@@ -123,6 +127,8 @@ func (e *Engine) Run(ctx context.Context) {
 	defer tick.Stop()
 	clean := time.NewTicker(e.cfg.CleanupInterval)
 	defer clean.Stop()
+	requeue := time.NewTicker(e.cfg.PollInterval)
+	defer requeue.Stop()
 	defer e.Drain()
 	e.Clean(ctx)
 	e.Tick(ctx)
@@ -135,6 +141,9 @@ func (e *Engine) Run(ctx context.Context) {
 		case <-e.wake:
 		case <-clean.C:
 			e.Clean(ctx)
+			continue
+		case <-requeue.C:
+			e.Requeue(ctx)
 			continue
 		}
 		e.Tick(ctx)

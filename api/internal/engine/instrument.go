@@ -113,3 +113,10 @@ func (d instrumentedDownloader) Stopped(ctx context.Context, num int) ([]aria2.D
 	observe(ctx, d.m, metrics.ServiceAria2, metrics.OpTellStopped, start, err)
 	return r, err
 }
+
+func (d instrumentedDownloader) RemoveResult(ctx context.Context, gid string) error {
+	start := time.Now()
+	err := d.next.RemoveResult(ctx, gid)
+	observe(ctx, d.m, metrics.ServiceAria2, metrics.OpRemoveResult, start, err)
+	return err
+}

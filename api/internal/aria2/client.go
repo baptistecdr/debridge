@@ -72,6 +72,8 @@ type Download struct {
 	DownloadSpeed   Int    `json:"downloadSpeed"`
 	ErrorCode       string `json:"errorCode"`
 	ErrorMessage    string `json:"errorMessage"`
+	Dir             string `json:"dir"`
+	Files           []File `json:"files"`
 }
 
 // Int is a number aria2 sends as a decimal string.
@@ -94,7 +96,22 @@ func (n *Int) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-var statusKeys = []string{"gid", "status", "totalLength", "completedLength", "downloadSpeed", "errorCode", "errorMessage"}
+type File struct {
+	Path string `json:"path"`
+	URIs []URI  `json:"uris"`
+}
+
+type URI struct {
+	URI string `json:"uri"`
+}
+
+// RateLimited reports whether the download failed because the server
+// answered HTTP 429. aria2 never retries those itself.
+func (d *Download) RateLimited() bool {
+	return d.Status == "error" && strings.Contains(d.ErrorMessage, "status=429")
+}
+
+var statusKeys = []string{"gid", "status", "totalLength", "completedLength", "downloadSpeed", "errorCode", "errorMessage", "dir", "files"}
 
 // Active lists the downloads aria2 is downloading now.
 func (c *Client) Active(ctx context.Context) ([]Download, error) {
@@ -115,6 +132,12 @@ func (c *Client) Stopped(ctx context.Context, num int) ([]Download, error) {
 	var out []Download
 	err := c.call(ctx, "aria2.tellStopped", []any{0, num, statusKeys}, &out)
 	return out, err
+}
+
+// RemoveResult forgets a stopped download.
+func (c *Client) RemoveResult(ctx context.Context, gid string) error {
+	var ok string
+	return c.call(ctx, "aria2.removeDownloadResult", []any{gid}, &ok)
 }
 
 func (c *Client) call(ctx context.Context, method string, params []any, out any) error {

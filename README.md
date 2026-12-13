@@ -26,6 +26,7 @@
 * Cached items go straight to aria2; others are polled until AllDebrid has them.
 * Errors are retried with backoff, then the item is parked until you relaunch it.
 * An AllDebrid or aria2 outage pauses everything without costing retries; the UI shows why.
+* Downloads aria2 drops because AllDebrid rate-limits them (HTTP 429) are added to aria2 again, with backoff.
 * Torrent folder structure is kept; unwanted files (`*.nfo`, samples, ...) can be excluded.
 * **Resend** a finished item to aria2 with fresh links.
 * Old items are cleaned up automatically.
@@ -123,6 +124,7 @@ nothing happened yet. Main ones:
 * `debridge_outage`, `debridge_workers`, `debridge_workers_busy`, `debridge_store_up`
 * `debridge_submissions_total{result}`, `debridge_items_added_total{kind}`, `debridge_items_completed_total{kind}`
 * `debridge_items_failed_total{kind,stage}`, `debridge_item_errors_total{stage}`, `debridge_items_deleted_total{reason}`
+* `debridge_files_sent_total`, `debridge_downloads_requeued_total` (aria2 downloads retried after HTTP 429)
 * `debridge_calls_total{service,op,result}`, `debridge_call_duration_seconds{service,op}`, `debridge_item_duration_seconds{kind}`
 
 See [metrics.go](api/internal/metrics/metrics.go) for the full list.
